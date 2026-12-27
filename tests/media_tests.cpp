@@ -1,0 +1,211 @@
+#include <ac4ims/decoder.h>
+#include "fixtures.h"
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <string_view>
+
+namespace {
+using namespace ac4ims;
+using Bytes = std::vector<std::uint8_t>;
+using Pcm = std::span<const Sample>;
+namespace fs = std::filesystem;
+
+void check(bool ok, const char* what) {
+    if (!ok) throw std::runtime_error(what);
+}
+template <typename F> void rejects(F fn) {
+    try {
+        fn();
+    } catch (const std::runtime_error&) {
+        return;
+    }
+    throw std::runtime_error("invalid input accepted");
+}
+void identical(Pcm actual, Pcm expected) {
+    check(actual.size() == expected.size() &&
+              !std::memcmp(actual.data(), expected.data(), actual.size_bytes()),
+          "PCM differs from continuous decoding");
+}
+
+void write(const fs::path& path, const Bytes& bytes) {
+    std::ofstream file(path, std::ios::binary);
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+}
+
+void profile(const fs::path& path) {
+    std::array<int, 15691> a{0x7072, 0, 1, 1, 0, 64, 3, 0, 1, 25, 20, 11, 36, 3, 1, 2, 3,
+                             24576, 24576, 24576, 0, 16384, 0, 0, -8192};
+    int delays[]{25, 23, 17, 8, 7};
+    std::copy_n(delays, 5, &a[1045]);
+    a[1050] = 8192;
+    for (unsigned i = 0; i < 16; ++i)
+        a[1562 + i] = std::popcount((i / 4) & (i % 4)) % 2 ? -16384 : 16384;
+    a[1578] = 16384;
+    a[1834] = 24000;
+    a[1] = 0xa569;
+    for (std::size_t i = 2; i < a.size(); ++i) a[1] ^= a[i] & 0xffff;
+    std::ofstream file(path);
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file << R"({"personalized_hrtf":{"virtualizer_parameters":{"rosella_coefficients":[)" << a[0];
+    for (std::size_t i = 1; i < a.size(); ++i) file << ',' << a[i];
+    file << "]}}}";
+}
+
+Bytes words(std::initializer_list<unsigned> values) {
+    Bytes out;
+    for (auto n : values)
+        for (int shift : {24, 16, 8, 0}) out.push_back(std::uint8_t(n >> shift));
+    return out;
+}
+Bytes operator+(Bytes left, const Bytes& right) {
+    left.insert(left.end(), right.begin(), right.end());
+    return left;
+}
+Bytes box(std::string_view type, const Bytes& payload) {
+    return words({unsigned(payload.size() + 8)}) + Bytes(type.begin(), type.end()) + payload;
+}
+
+// Pack the same access units as one MP4 chunk or fragment. The optional
+// edit can begin or end on any sample, including a single drain sample.
+Bytes movie(const Bytes& raw, bool fragment, unsigned start = 0, unsigned length = 0) {
+    Bytes payload, sizes;
+    for (std::size_t pos = 0; pos < raw.size();) {
+        auto n = unsigned(raw.at(pos + 2) * 256 + raw.at(pos + 3));
+        payload.insert(payload.end(), raw.begin() + pos + 4, raw.begin() + pos + 4 + n);
+        sizes = std::move(sizes) + words({n});
+        pos += n + 4 + 2 * (raw[pos + 1] & 1);
+    }
+    unsigned count = unsigned(sizes.size() / 4);
+    Bytes entry(28);
+    entry[7] = 1;
+    auto tables = box("stsd", words({0, 1}) + box("ac-4", entry));
+    if (!fragment)
+        tables = tables + box("stsz", words({0, 0, count}) + sizes) +
+                 box("stsc", words({0, 1, 1, count, 1})) + box("stts", words({0, 1, count, frame_size})) +
+                 box("stco", words({0, 1, 8}));
+    auto dinf = box("dinf", box("dref", words({0, 1}) + box("url ", words({1}))));
+    auto clock = words({0, 0, 0, sample_rate, count * frame_size});
+    auto media = box("mdhd", clock) + box("hdlr", words({0, 0, 0x736f756e})) +
+                 box("minf", dinf + box("stbl", tables));
+    auto track = box("tkhd", words({1, 0, 0, 1})) + box("mdia", media);
+    if (length) track = track + box("edts", box("elst", words({0, 1, length, start, 0x10000})));
+    auto moov = box("mvhd", clock) + box("trak", track);
+    auto data = box("mdat", payload);
+    if (!fragment) return data + box("moov", moov);
+    moov = moov + box("mvex", box("trex", words({0, 1, 1, frame_size, 0, 0})));
+    auto traf = box("tfhd", words({1, 1, 0, 8})) + box("tfdt", words({0, 0})) +
+                box("trun", words({0x200, count}) + sizes);
+    return data + box("moov", moov) + box("moof", box("mfhd", words({0, 1})) + box("traf", traf));
+}
+
+void check_energy(Pcm samples, std::span<const double> expected) {
+    check(samples.size() == expected.size() * frame_size, "wrong presentation length");
+    for (double value : expected) {
+        double sum = 0;
+        for (auto s : samples.first(frame_size)) sum += s[0] * s[0] + s[1] * s[1];
+        check(std::abs(sum - value) < 1e-11 * std::max(1., value), "frame energy mismatch");
+        samples = samples.subspan(frame_size);
+    }
+}
+
+void playback(const fs::path& path, FileOptions opts, Output output, Pcm dry, Pcm wet, unsigned trim = 0) {
+    FileDecoder player(path, opts, output);
+    const auto n = player.sample_count();
+    check(n == std::max(dry.size(), wet.size()) && player.position() == 0, "wrong sample count");
+    auto read = [&] {
+        auto pos = player.position();
+        auto block = player.read();
+        check(block.size() > 0 && block.size() <= frame_size && player.position() == pos + block.size()
+                  && player.position() <= n, "incorrect position");
+        check(block.stereo.empty() == dry.empty() && block.binaural.empty() == wet.empty(), "wrong mode");
+        if (!dry.empty()) identical(block.stereo, dry.subspan(pos, block.size()));
+        if (!wet.empty()) identical(block.binaural, wet.subspan(pos, block.size()));
+    };
+    // Populate checkpoints by seeking on a fresh decoder. Re-enter the
+    // drain block, jump both ways and cover the entire suffix of each seek.
+    auto suffix = [&](std::uint64_t pos) {
+        player.seek(pos);
+        check(player.position() == pos, "seek position mismatch");
+        while (player.position() < n) read();
+        check(player.read().empty() && player.read().empty(), "EOF was not stable");
+    };
+    suffix(n - 1);
+    rejects([&] { player.seek(n + 1); });
+    check(player.position() == n, "failed seek changed position");
+    auto delay = opts.headphones.empty() ? 736 : 1120;
+    auto boundary = 64 * frame_size - delay - trim;
+    if (n > boundary + 1) {
+        for (auto pos : {boundary - 1, boundary, boundary + 1}) {
+            player.seek(pos);
+            read();
+        }
+        player.seek(n / 4);
+        player.seek(n / 3);
+        read();
+        player.seek(3 * n / 4);
+        read();
+    }
+    suffix(n / 2);
+    suffix(0);
+}
+
+void test(const fs::path& dir) {
+    fs::create_directories(dir);
+    const auto raw = dir / "synthetic.ac4", phones = dir / "synthetic.personalized_headphone";
+    const auto m4a = dir / "edit.m4a", mov = dir / "fragment.mov";
+    profile(phones);
+    FileOptions opts;
+    opts.headphones = phones;
+    Bytes packets(std::begin(fixture::stream), std::end(fixture::stream));
+    write(raw, packets);
+    check_energy(decode_input(raw), fixture::stereo_energy);
+    check_energy(decode_input(raw, opts), fixture::binaural_energy);
+
+    // 270 frames cross multiple checkpoints, including the boundaries of
+    // predicted one/two-frame IMS updates and changes in the A-SPX grid.
+    for (int i = 1; i < 9; ++i)
+        packets.insert(packets.end(), std::begin(fixture::stream), std::end(fixture::stream));
+    write(raw, packets);
+    const auto dry = decode_input(raw), wet = decode_input(raw, opts);
+    playback(raw, {}, Output::single, dry, {});
+    playback(raw, opts, Output::single, {}, wet);
+    playback(raw, opts, Output::paired, dry, wet);
+    write(mov, movie(packets, true));
+    opts.seek_points = 1;
+    playback(mov, opts, Output::paired, dry, wet);
+    constexpr unsigned start = 2128, length = 448001;
+    write(m4a, movie(packets, false, start, length));
+    opts.seek_points = 96;
+    playback(m4a, opts, Output::paired, Pcm(dry).subspan(start, length), Pcm(wet).subspan(start, length), start);
+    opts.seek_points = 0;
+    playback(raw, opts, Output::paired, dry, wet);
+    write(m4a, movie(packets, false, unsigned(dry.size() - 1), 1));
+    playback(m4a, opts, Output::paired, Pcm(dry).last(1), Pcm(wet).last(1));
+    opts.limit = 1;
+    rejects([&] { FileDecoder d(m4a, opts); });
+    opts.max_frames = 269;
+    for (const auto& path : {raw, mov, m4a}) rejects([&] { FileDecoder d(path, opts); });
+    opts = {};
+    opts.bands = 17;
+    opts.limit = 129;
+    auto low = decode_input(raw, opts);
+    opts.headphones = phones;
+    auto room = decode_input(raw, opts);
+    playback(raw, opts, Output::paired, low, room);
+}
+}  // namespace
+
+int main(int argc, char** argv) try {
+    check(argc == 2, "expected a directory for synthetic test files");
+    test(fs::path(argv[1]));
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

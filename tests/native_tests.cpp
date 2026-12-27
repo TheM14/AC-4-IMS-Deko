@@ -1,0 +1,80 @@
+// Nonzero synthetic joint-stereo frames. Expected
+// values are taken before file trimming or float32 conversion in the reference decoder.
+#include <ac4ims/decoder.h>
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+constexpr std::uint8_t simple[] = {0xac, 0x41, 0x00, 0x1a, 0x80, 0x07, 0x78, 0x1c, 0x00, 0x00, 0x09,
+                                   0x7e, 0x0a, 0x80, 0x08, 0x0c, 0x00, 0x00, 0x00, 0x10, 0x30, 0x61,
+                                   0x03, 0xed, 0xc2, 0x07, 0x59, 0x80, 0x00, 0x20, 0x71, 0x2d};
+constexpr std::uint8_t aspx[] = {0xac, 0x41, 0x00, 0x28, 0x80, 0x07, 0x78, 0x1c, 0x00, 0x00, 0x09, 0x7e,
+                                 0x0a, 0x80, 0x08, 0x1a, 0x00, 0x00, 0x00, 0x2c, 0x78, 0xfd, 0x78, 0x30,
+                                 0x81, 0xf6, 0xe1, 0x03, 0xac, 0xc0, 0x01, 0x40, 0x0f, 0x80, 0x00, 0x07,
+                                 0xc0, 0x00, 0x07, 0x7f, 0x3b, 0xf8, 0x00, 0x20, 0x3f, 0x92};
+
+void check(bool ok) {
+    if (!ok) throw std::runtime_error("native decoder regression");
+}
+template <typename Test> void rejects(Test test) {
+    try {
+        test();
+    } catch (const std::runtime_error&) {
+        return;
+    }
+    throw std::runtime_error("invalid input was accepted");
+}
+double energy(std::span<const ac4ims::Sample> pcm) {
+    double result = 0;
+    for (auto& v : pcm) result += v[0] * v[0] + v[1] * v[1];
+    return result;
+}
+
+void verify(std::span<const std::uint8_t> bytes, int mode, std::size_t fill, double initial, double final,
+            double right) {
+    ac4ims::Decoder decoder;
+    check(decoder.delay_samples() == 736);
+    auto block = decoder.decode_frame(bytes);
+    check(block.stereo_codec_mode == mode && block.fill_bits == fill);
+    check(std::abs(energy(block.pcm) - initial) < 1e-13);
+    auto tail = decoder.drain();
+    check(tail.size() == 736 && std::abs(energy(tail) - final) < 1e-13);
+    check(std::abs(tail[512][1] - right) < 1e-14);
+    rejects([&] { decoder.drain(); });
+    rejects([&] { decoder.decode_frame(bytes); });
+    decoder.reset();
+    auto view = decoder.decode_view(bytes);
+    check(view.binaural.empty() && view.size() == block.pcm.size());
+    check(std::equal(view.stereo.begin(), view.stereo.end(), block.pcm.begin()));
+    view = decoder.drain_view();
+    check(view.binaural.empty() && view.size() == tail.size());
+    check(std::equal(view.stereo.begin(), view.stereo.end(), tail.begin()));
+    rejects([&] { decoder.drain_view(); });
+
+    auto raw = bytes.subspan(4, bytes.size() - 6);
+    check(ac4ims::Decoder().decode_frame(raw).pcm == block.pcm);
+    for (std::size_t n = 0; n < raw.size(); ++n)
+        rejects([&] { ac4ims::Decoder().decode_frame(raw.first(n)); });
+    std::vector<std::uint8_t> changed(bytes.begin(), bytes.end());
+    changed.back() ^= 1;
+    rejects([&] { ac4ims::Decoder().decode_frame(changed); });
+    changed.assign(raw.begin(), raw.end());
+    changed[15] = 2;  // bound the audio reader to one byte
+    rejects([&] { ac4ims::Decoder().decode_frame(changed); });
+}
+}  // namespace
+
+int main() try {
+    verify(simple, 0, 6, 0.011536541321994056, 0.06175446122569751, -0.009500812032801795);
+    verify(aspx, 1, 1, 0.011543325070735598, 0.009206119325863595, -0.002150724221607609);
+    rejects([] { ac4ims::Decoder d({0, {}}); });
+    rejects([] { ac4ims::Decoder d({65, {}}); });
+    rejects([] { ac4ims::Decoder d({}, ac4ims::Output::paired); });
+    check(energy(ac4ims::Decoder().drain()) == 0);
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}
