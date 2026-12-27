@@ -8,9 +8,9 @@ The command-line tool writes WAV files or streams audio to standard output. Play
 
 ## Build and run
 
-Once a release is available, download `ac4ims_v<version>_<platform>.zip` from GitHub Releases for `windows`, `linux` or `macos`. Extract the archive and run `ac4ims` (`ac4ims.exe` on Windows) from its root. The `include/ac4ims/` and `lib/` directories contain the C++20 headers and static library. The Windows build links the static runtime (`/MT`). Its `ac4ims.exe` can replace the backend in the C++ web player directory.
+Once a release is available, download `ac4ims_v<version>_<platform>.zip` from GitHub Releases for `windows`, `linux` or `macos`. Extract the archive and run `ac4ims` (`ac4ims.exe` on Windows) from its root. To link the static library in `lib/`, use the public headers in [`include/ac4ims/`](include/ac4ims) from the matching source revision. The Windows build links the static runtime (`/MT`). Its `ac4ims.exe` can replace the backend in the C++ web player directory.
 
-[CI](.github/workflows/ci.yml) builds all three platforms on pushes, pull requests and manual runs. It tests the decoder and packaged CLI with synthetic streams, then builds an external player test against the packaged library and headers. A pushed `v<version>` tag must match [`version.h`](include/ac4ims/version.h) and pass all tests to publish the three ZIP files, `SHA256SUMS` and release notes.
+[CI](.github/workflows/ci.yml) builds all three platforms on pushes, pull requests and manual runs. It tests the decoder and packaged CLI with synthetic streams, then builds an external player test against the packaged library and the headers staged by the same build. A pushed `v<version>` tag must match [`version.h`](include/ac4ims/version.h) and pass all tests to publish the three ZIP files, `SHA256SUMS` and release notes.
 
 ### Building from source
 

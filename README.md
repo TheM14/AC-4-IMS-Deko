@@ -8,9 +8,9 @@ AC-4-IMS-Deko 是一个 C++20 音频解码器。它可以从 **AC-4 Immersive St
 
 ## 构建与运行
 
-版本发布后，可从 GitHub Releases 下载 `ac4ims_v<版本号>_<平台>.zip`，平台名为 `windows`、`linux` 或 `macos`。解压后可直接运行根目录的 `ac4ims`（Windows 为 `ac4ims.exe`）。包内的 `include/ac4ims/` 和 `lib/` 分别提供 C++20 头文件和静态库。Windows 发布版使用静态运行库（`/MT`），可直接替换 C++ 网页播放器同目录的 `ac4ims.exe`。
+版本发布后，可从 GitHub Releases 下载 `ac4ims_v<版本号>_<平台>.zip`，平台名为 `windows`、`linux` 或 `macos`。解压后可直接运行根目录的 `ac4ims`（Windows 为 `ac4ims.exe`）。要链接 `lib/` 下的静态库，请从同一版本的源码中取得 [`include/ac4ims/`](include/ac4ims) 下的公共头文件。Windows 发布版使用静态运行库（`/MT`），可直接替换 C++ 网页播放器同目录的 `ac4ims.exe`。
 
-[持续集成](.github/workflows/ci.yml)在推送、拉取请求和手动运行时构建三个平台，用合成码流测试解码器和打包后的命令行工具，再用包内的静态库和头文件编译独立播放器测试。只有推送与 [`version.h`](include/ac4ims/version.h) 一致的 `v<版本号>` 标签并通过全部测试，才会发布三个 ZIP、`SHA256SUMS` 和版本说明。
+[持续集成](.github/workflows/ci.yml)在推送、拉取请求和手动运行时构建三个平台，用合成码流测试解码器和打包后的命令行工具，再用包内的静态库和同次构建暂存的头文件编译独立播放器测试。只有推送与 [`version.h`](include/ac4ims/version.h) 一致的 `v<版本号>` 标签并通过全部测试，才会发布三个 ZIP、`SHA256SUMS` 和版本说明。
 
 ### 从源码构建
 

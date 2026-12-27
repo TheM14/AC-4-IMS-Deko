@@ -70,15 +70,23 @@ jobs:
       - name: Test the decoder, player and CLI with synthetic input
         run: ctest --test-dir build -C Release --output-on-failure
 
-      - name: Stage the release files
-        run: cmake --install build --config Release --prefix build/package
+      - name: Stage the installation and package the binaries
+        shell: bash
+        run: |
+          cmake --install build --config Release --prefix build/stage
+          exe=ac4ims
+          if [[ "$RUNNER_OS" == Windows ]]; then exe=ac4ims.exe; fi
+          mkdir -p build/package
+          cp -R "build/stage/$exe" build/stage/LICENSE build/stage/lib build/package/
+          test ! -e build/package/include
 
       - name: Test the packaged CLI and link an external player
         shell: bash
         run: |
           cmake -S tests/package -B build/package-check -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
-            -DPACKAGE_DIR=../package -DTEST_DATA_DIR=../testdata/Release
+            -DPACKAGE_DIR=../package -DPACKAGE_INCLUDE_DIR=../stage/include \
+            -DTEST_DATA_DIR=../testdata/Release
           cmake --build build/package-check --config Release --parallel
           ctest --test-dir build/package-check -C Release --output-on-failure
 
@@ -128,10 +136,11 @@ jobs:
                 lib=lib/libac4ims.a
                 chmod +x "$exe"
               fi
-              for file in "$exe" "$lib" LICENSE include/ac4ims/{decoder,version}.h; do
+              test ! -e include
+              for file in "$exe" "$lib" LICENSE; do
                 test -s "$file"
               done
-              cmake -E tar cf "../$artifact.zip" --format=zip -- "$exe" LICENSE include lib
+              cmake -E tar cf "../$artifact.zip" --format=zip -- "$exe" LICENSE "$lib"
             )
             unzip -tq "$artifact.zip"
           done
