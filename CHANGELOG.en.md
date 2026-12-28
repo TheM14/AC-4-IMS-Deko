@@ -1,0 +1,25 @@
+# Changelog
+
+[简体中文](CHANGELOG.md)
+
+## v0.1.0
+
+**AC-4-IMS-Deko decodes AC-4 Immersive Stereo (IMS) to stereo or binaural audio.** The `ac4ims` command-line tool and C++20 static library are available for Windows, Linux and macOS.
+
+### File input and binaural rendering
+
+- The decoder reads raw AC40 and AC41 streams and MP4, M4A and MOV files with a single unencrypted AC-4 track. Fragmented MP4 files must contain both the initialization segment and the media fragments.
+- The decoder supports SIMPLE and A-SPX modes for single-presentation IMS streams at 48 kHz with 2,048 samples per channel per frame. Demuxing and decoding require neither Python nor FFmpeg.
+- Stereo is the default. Use `--headphones` with your own `.personalized_headphone` profile for binaural output. The renderer supports mode 0 IMS parameter updates spanning one or two frames without extra gain.
+- IMS streams with dialogue enhancement metadata are supported. The decoder leaves dialogue gain unchanged.
+
+### WAV output and sample peaks
+
+- The CLI writes stereo `float32` WAV files by default. Use `--format int24` for 24-bit integer PCM.
+- The CLI reports the sample peak, its level in dBFS and the number of sample frames above full scale. It applies no automatic attenuation or limiting. To reduce the level, rerun the export with a negative `--gain-db` value.
+- If `int24` output would clip, the default `--clip-action ask` prompts you in a terminal and cancels the export in non-interactive runs. Choose `abort` to cancel, `float32` to switch to floating-point output or `continue` to allow clipping.
+
+### Streaming output and C++ APIs
+
+- Use `--stream` to send IMSF v1 audio to standard output. With a headphone profile loaded, add `--paired` to obtain sample-aligned stereo and binaural audio in a single pass.
+- `FileDecoder` supports block reads and sample-accurate seeking. It compensates for decoder delay and trims the output to the container’s edit list. Applications with their own demuxer can pass AC-4 frames directly to `Decoder`.

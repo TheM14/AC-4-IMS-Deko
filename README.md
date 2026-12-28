@@ -8,9 +8,9 @@ AC-4-IMS-Deko 是一个 C++20 音频解码器。它可以从 **AC-4 Immersive St
 
 ## 构建与运行
 
-版本发布后，可从 GitHub Releases 下载 `ac4ims_v<版本号>_<平台>.zip`，平台名为 `windows`、`linux` 或 `macos`。解压后可直接运行根目录的 `ac4ims`（Windows 为 `ac4ims.exe`）。要链接 `lib/` 下的静态库，请从同一版本的源码中取得 [`include/ac4ims/`](include/ac4ims) 下的公共头文件。Windows 发布版使用静态运行库（`/MT`），可直接替换 C++ 网页播放器同目录的 `ac4ims.exe`。
+版本发布后，可从 GitHub Releases 下载 `ac4ims_v<版本号>_<平台>.zip`，平台名为 `windows`、`linux` 或 `macos`。解压后可直接运行根目录的 `ac4ims`（Windows 为 `ac4ims.exe`）。Windows 发布版使用静态运行库（`/MT`）。要链接 `lib/` 下的静态库，请从同一版本的源码中取得 [`include/ac4ims/`](include/ac4ims) 下的公共头文件。
 
-[持续集成](.github/workflows/ci.yml)在推送、拉取请求和手动运行时构建三个平台，用合成码流测试解码器和打包后的命令行工具，再用包内的静态库和同次构建暂存的头文件编译独立播放器测试。只有推送与 [`version.h`](include/ac4ims/version.h) 一致的 `v<版本号>` 标签并通过全部测试，才会发布三个 ZIP、`SHA256SUMS` 和版本说明。
+[持续集成](.github/workflows/ci.yml)在三个平台上构建并测试解码器、命令行工具和静态库。只有推送与 [`version.h`](include/ac4ims/version.h) 一致的 `v<版本号>` 标签并通过全部测试，才会发布三个 ZIP、`SHA256SUMS` 和版本说明。
 
 ### 从源码构建
 
@@ -69,16 +69,16 @@ CMake 和命令行的 `--version` 共用 [`<ac4ims/version.h>`](include/ac4ims/v
 
 Int24 可能削波时，`ask` 在终端中询问是否改写为 Float32（回车）、截断到满刻度（`i`）或取消（`a`）。非交互运行时，`ask` 和 `abort` 均报告峰值并删除未完成的文件。`float32` 仅在超满刻度时切换格式，`continue` 明确允许削波。
 
-例如，先用 `abort` 检查整段。若程序报告 +3.342 dBFS 并建议 `--gain-db -3.45`，可用第二条命令重试，留出约 0.1 dB 余量。建议值是下次运行的总增益，需手动指定。
+第一条命令在发生削波时取消导出。若需重试，可按提示设置 `--gain-db`，为峰值留出约 0.1 dB 余量。建议值是下次运行的总增益。第二条命令以手动衰减 3 dB 为例。
 
 ```sh
 ./build/ac4ims input.m4a stereo24.wav --format int24 --clip-action abort
-./build/ac4ims input.m4a stereo24.wav --format int24 --gain-db -3.45
+./build/ac4ims input.m4a stereo24.wav --format int24 --gain-db -3
 ```
 
 ### 从标准输出读取音频
 
-网页播放器可以启动解码器子进程，直接读取二进制管道。下例将两路音频保存在一个文件中。Windows 下可在 `cmd.exe` 中重定向，避免将二进制数据当作文本处理。
+用 `--stream` 可将音频通过管道传给其他程序，也可重定向到文件。下例将两路音频保存在一个文件中。Windows 下可在 `cmd.exe` 中重定向，避免将二进制数据当作文本处理。
 
 ```sh
 ./build/ac4ims input.m4a --stream --headphones "listener.personalized_headphone" --paired > output.imsf

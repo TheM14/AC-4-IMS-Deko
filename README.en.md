@@ -8,9 +8,9 @@ The command-line tool writes WAV files or streams audio to standard output. Play
 
 ## Build and run
 
-Once a release is available, download `ac4ims_v<version>_<platform>.zip` from GitHub Releases for `windows`, `linux` or `macos`. Extract the archive and run `ac4ims` (`ac4ims.exe` on Windows) from its root. To link the static library in `lib/`, use the public headers in [`include/ac4ims/`](include/ac4ims) from the matching source revision. The Windows build links the static runtime (`/MT`). Its `ac4ims.exe` can replace the backend in the C++ web player directory.
+Once a release is available, download `ac4ims_v<version>_<platform>.zip` from GitHub Releases for `windows`, `linux` or `macos`. Extract the archive and run `ac4ims` (`ac4ims.exe` on Windows) from its root. The Windows build links the static runtime (`/MT`). To link the static library in `lib/`, use the public headers in [`include/ac4ims/`](include/ac4ims) from the matching source revision.
 
-[CI](.github/workflows/ci.yml) builds all three platforms on pushes, pull requests and manual runs. It tests the decoder and packaged CLI with synthetic streams, then builds an external player test against the packaged library and the headers staged by the same build. A pushed `v<version>` tag must match [`version.h`](include/ac4ims/version.h) and pass all tests to publish the three ZIP files, `SHA256SUMS` and release notes.
+[CI](.github/workflows/ci.yml) builds and tests the decoder, command-line tool and static library on all three platforms. A pushed `v<version>` tag must match [`version.h`](include/ac4ims/version.h) and pass all tests to publish the three ZIP files, `SHA256SUMS` and release notes.
 
 ### Building from source
 
@@ -69,16 +69,16 @@ The decoder applies no automatic attenuation, normalization or limiting. `peak` 
 
 If int24 would clip, `ask` prompts you to switch to float32 (Enter), clip to full scale (`i`) or cancel (`a`). Without a terminal, both `ask` and `abort` report the peak and remove the incomplete file. The `float32` action switches formats only on overload. The `continue` action explicitly permits clipping.
 
-Use `abort` to check the whole track. For example, if the decoder reports +3.342 dBFS and suggests `--gain-db -3.45`, the second command leaves about 0.1 dB of headroom. The suggestion is the total gain for the next run. It takes effect only when you specify it.
+The first command cancels the export if the audio would clip. To retry with about 0.1 dB of headroom, set `--gain-db` to the suggested value. This is the total gain for the next run. The second command illustrates how to apply 3 dB of attenuation manually.
 
 ```sh
 ./build/ac4ims input.m4a stereo24.wav --format int24 --clip-action abort
-./build/ac4ims input.m4a stereo24.wav --format int24 --gain-db -3.45
+./build/ac4ims input.m4a stereo24.wav --format int24 --gain-db -3
 ```
 
 ### Reading audio from standard output
 
-A web player can launch the decoder as a subprocess and read its binary output directly. This example captures both signals in one file. On Windows, use `cmd.exe` for redirection to avoid text conversion.
+Use `--stream` to pipe audio to another program or redirect it to a file. This example captures both signals in one file. On Windows, use `cmd.exe` for redirection to avoid text conversion.
 
 ```sh
 ./build/ac4ims input.m4a --stream --headphones "listener.personalized_headphone" --paired > output.imsf
