@@ -162,7 +162,12 @@ std::optional<Bits> ims_payload(Bits r) {
     if (r.bit()) r.skip(4);
     std::uint64_t tools = r.read(7);
     if (r.bit()) tools += std::uint64_t(r.variable(3)) << 7;
-    require(!r.bit() && tools == 1, "unsupported tools metadata");
+    // The IMS substream can carry dialogue enhancement before the EMDF
+    // payloads (TS 103 190-2, 6.2.7.1). It is not applied to either output.
+    // The length is in bits and excludes the following EMDF presence flag.
+    require(tools > 0 && tools < r.left(), "invalid tools metadata size");
+    auto tool_data = r.take(static_cast<std::size_t>(tools));
+    require(!tool_data.bit() || tool_data.left(), "truncated dialogue enhancement");
     std::optional<Bits> update;
     if (r.bit()) {
         while (auto id = r.escaped(5, 5)) {

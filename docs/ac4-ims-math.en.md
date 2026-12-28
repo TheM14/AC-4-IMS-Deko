@@ -23,7 +23,9 @@ The [sync frame reader](../src/bitstream.cpp) reads a 16-bit length after AC40 o
 
 The table of contents (TOC) specifies the presentation, substream groups and substream sizes. The decoder accepts bitstream version 2 and one version 2 presentation. The selected group contains a single pair in channel mode 5 or 6 without HSF. A `stereo_codec_mode` of 0 selects SIMPLE. Mode 1 also carries A-SPX configuration, companding controls and high-frequency envelopes.
 
-If `audio_size` specifies $L$ bytes starting at bit offset $p_0$, the spectral decoder reads within $[p_0,p_0+8L)$. In binaural mode, metadata parsing begins at the end of that interval and follows the payload IDs and lengths to EMDF payload 18. Its first bit can fall inside a byte. Rounding up to the next byte would discard parameter bits.
+If `audio_size` specifies $L$ bytes starting at bit offset $p_0$, the spectral decoder reads within $[p_0,p_0+8L)$. In binaural mode, metadata parsing begins at the end of that interval. The decoder skips the `tools_metadata_size` bits of dialogue enhancement metadata without applying dialogue gain. The following EMDF presence flag is outside this bit count.
+
+The decoder follows the payload IDs and lengths to EMDF payload 18. Its first bit can fall inside a byte. Rounding up to the next byte would discard parameter bits.
 
 ---
 

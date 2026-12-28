@@ -1,6 +1,7 @@
 // Nonzero synthetic joint-stereo frames. Expected
 // values are taken before file trimming or float32 conversion in the reference decoder.
 #include <ac4ims/decoder.h>
+#include "../src/bits.h"
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
@@ -27,6 +28,26 @@ template <typename Test> void rejects(Test test) {
     }
     throw std::runtime_error("invalid input was accepted");
 }
+void verify_metadata() {
+    using namespace ac4ims::detail;
+    // Each synthetic metadata block contains the same unaligned EMDF
+    // payload (id 18, one byte). Only the dialogue tool field changes.
+    auto payload = [](std::initializer_list<std::uint8_t> data) {
+        auto item = ims_payload(Bits(Bytes(data.begin(), data.size())));
+        check(item && item->left() == 8 && item->read(8) == 0xa5);
+    };
+    payload({0x00, 0x26, 0x41, 0x01, 0x52, 0x80});        // absent (1 bit)
+    payload({0x00, 0x4b, 0x20, 0x80, 0xa9, 0x40});        // reuse configuration (2 bits)
+    payload({0x01, 0x09, 0x0c, 0x82, 0x02, 0xa5, 0x00});  // new configuration (8 bits)
+    auto invalid = [](std::initializer_list<std::uint8_t> data) {
+        rejects([&] { ims_payload(Bits(Bytes(data.begin(), data.size()))); });
+    };
+    invalid({0x00, 0x00});  // no presence bit
+    invalid({0x00, 0x28});  // present, no data
+    invalid({0x00, 0x80});  // no EMDF flag
+    invalid({0x01, 0x00});  // length exceeds the substream
+}
+
 double energy(std::span<const ac4ims::Sample> pcm) {
     double result = 0;
     for (auto& v : pcm) result += v[0] * v[0] + v[1] * v[1];
@@ -78,6 +99,7 @@ void verify(std::span<const std::uint8_t> bytes, int mode, std::size_t fill, dou
 }  // namespace
 
 int main() try {
+    verify_metadata();
     verify(simple, 0, 6, 0.011536541321994056, 0.06175446122569751, -0.009500812032801795);
     verify(aspx, 1, 1, 0.011543325070735598, 0.009206119325863595, -0.002150724221607609);
     rejects([] { ac4ims::Decoder d({0, {}}); });
