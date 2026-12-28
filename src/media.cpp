@@ -20,11 +20,14 @@ void Source::read(Offset pos, std::span<std::uint8_t> dst) {
             std::find_if(pages_.begin(), pages_.end(), [&](const Page& p) { return p.start == start; });
         if (page == pages_.end()) {
             page = pages_.begin() + (next_++ % pages_.size());
-            page->start = start;
+            // Neither the evicted page nor a partial read is a cache hit.
+            page->start = UINT64_MAX;
             page->data.resize(static_cast<std::size_t>(std::min(page_size, length - start)));
+            file_.clear();
             file_.seekg(static_cast<std::streamoff>(start));
             require(bool(file_.read(reinterpret_cast<char*>(page->data.data()), page->data.size())),
                     "short read from input");
+            page->start = start;
         }
         auto local = static_cast<std::size_t>(pos - start);
         auto n = std::min(dst.size(), page->data.size() - local);
@@ -40,7 +43,7 @@ Track sync_stream(Source& source) {
     for (Offset pos = 0; pos < source.length;) {
         require(track.packets.size() < source.max_frames, "input exceeds frame limit");
         std::array<std::uint8_t, 7> header;
-        auto count = std::min<Offset>(header.size(), source.length - pos);
+        auto count = static_cast<std::size_t>(std::min<Offset>(header.size(), source.length - pos));
         source.read(pos, std::span(header).first(count));
         auto n = sync_size(Bytes(header).first(count));
         require(n <= source.length - pos, "truncated AC-4 sync frame");
@@ -67,6 +70,7 @@ struct FileDecoder::Impl {
     Buffer packet;
     std::size_t next = 0;
     PcmView current{};
+    bool needs_restore = false;
     // Entry i is the state before frame (i+1)*stride. New entries are
     // appended in order, including when a forward seek crosses new ground.
     std::size_t stride = 0;
@@ -110,12 +114,13 @@ struct FileDecoder::Impl {
         if (next == target + 1 && !current.empty()) return;
         auto index = stride ? std::min(target / stride, points.size()) : 0;
         auto start = index * stride;
-        if (next > target || next < start) {
+        if (needs_restore || next > target || next < start) {
             if (index)
                 decoder.restore(*points[index - 1]);
             else
                 decoder.reset();
             next = start;
+            needs_restore = false;
         }
         while (next <= target) {
             bool save = next + 1 == (points.size() + 1) * stride && Time(next + 1) * frame_size < end;
@@ -128,7 +133,7 @@ struct FileDecoder::Impl {
         }
     }
 
-    PcmView read() {
+    PcmView read() try {
         if (cursor == end) return {};
         auto target = static_cast<std::size_t>(cursor / frame_size);
         move_to(target);
@@ -136,7 +141,8 @@ struct FileDecoder::Impl {
         Time stop = std::min(end, pos + Time(current.size()));
         auto crop = [&](std::span<const Sample> pcm) {
             if (pcm.empty()) return pcm;
-            auto view = pcm.subspan(cursor - pos, stop - cursor);
+            auto view = pcm.subspan(static_cast<std::size_t>(cursor - pos),
+                                    static_cast<std::size_t>(stop - cursor));
             for (const auto& pair : view)
                 require(std::isfinite(pair[0]) && std::isfinite(pair[1]), "non-finite output");
             return view;
@@ -144,6 +150,12 @@ struct FileDecoder::Impl {
         PcmView result{crop(current.stereo), crop(current.binaural)};
         cursor = stop;
         return result;
+    } catch (...) {
+        // A failed IMS update can leave the stereo buffer and prediction
+        // state one frame ahead. Retry from a known boundary on the next read.
+        current = {};
+        needs_restore = true;
+        throw;
     }
 };
 
@@ -167,7 +179,7 @@ void decode_file(const std::filesystem::path& input, const FileOptions& options,
     FileDecoder decoder(input, sequential);
     while (decoder.position() < decoder.sample_count()) {
         auto view = decoder.read();
-        sink(context, options.headphones.empty() ? view.stereo : view.binaural);
+        sink(context, sequential.headphones.empty() ? view.stereo : view.binaural);
     }
 }
 

@@ -60,3 +60,9 @@ reject(--stream --paired)
 reject(--stream --max-frames 1)
 reject(--stream --bands 0)
 reject(--stream --limit 0)
+# Keep the empty argument explicit. Expanding ARGN would drop it.
+execute_process(COMMAND "${CLI}" synthetic.ac4 --stream --headphones "" --limit 1
+                RESULT_VARIABLE status OUTPUT_QUIET ERROR_QUIET)
+if(status EQUAL 0)
+    message(FATAL_ERROR "Empty headphone path silently selected stereo")
+endif()

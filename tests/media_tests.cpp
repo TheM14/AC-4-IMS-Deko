@@ -155,6 +155,66 @@ void playback(const fs::path& path, FileOptions opts, Output output, Pcm dry, Pc
     suffix(0);
 }
 
+void sync_frames(const fs::path& path, const Bytes& frame) {
+    auto extended = frame;
+    extended.insert(extended.begin() + 2, {0xff, 0xff, 0});
+    write(path, extended);
+    auto pcm = decode_input(path);
+    write(path, frame);
+    identical(pcm, decode_input(path));
+
+    // Invalid frames must not add 2048 samples to the file index.
+    for (auto empty : {Bytes{0xac, 0x40, 0, 0}, Bytes{0xac, 0x40, 0xff, 0xff, 0, 0, 0},
+                       Bytes{0xac, 0x41, 0, 0, 0, 0}}) {
+        write(path, frame + empty);
+        rejects([&] { FileDecoder player(path); });
+    }
+}
+
+void failed_update(const fs::path& path, const Bytes& frame, const FileOptions& opts, Pcm dry, Pcm wet) {
+    // Keep the audio intact but clear the tools field of the second
+    // SIMPLE packet. IMS parsing fails after the paired core advances.
+    auto broken = frame;
+    broken.at(29) = 0;
+    write(path, frame + broken);
+    FileDecoder player(path, opts, Output::paired);
+    const auto n = player.read().size();
+    rejects([&] { player.read(); });
+    check(player.position() == n, "failed decode advanced the cursor");
+    player.seek(0);
+    auto first = player.read();
+    identical(first.stereo, dry.first(n));
+    identical(first.binaural, wet.first(n));
+    rejects([&] { player.read(); });
+}
+
+void short_read(const fs::path& path, Pcm dry) {
+    // Index enough packets to evict the first page. A short read must
+    // never enter the cache, even if the caller immediately retries.
+    Bytes large;
+    while (large.size() < 256 * 1024)
+        large.insert(large.end(), std::begin(fixture::stream), std::end(fixture::stream));
+    write(path, large);
+    FileDecoder player(path);
+    write(path, {0});
+    rejects([&] { player.read(); });
+    rejects([&] { player.read(); });
+    write(path, large);
+    identical(player.read().stereo, dry.first(frame_size - Decoder().delay_samples()));
+}
+
+void callback_options(const fs::path& path, FileOptions opts) {
+    // The caller can reuse its options while this decode is running.
+    opts.limit = 1;
+    decode_file(
+        path, opts,
+        [](void* context, Pcm block) {
+            check(!block.empty(), "callback lost the selected output");
+            static_cast<FileOptions*>(context)->headphones.clear();
+        },
+        &opts);
+}
+
 void test(const fs::path& dir) {
     fs::create_directories(dir);
     const auto raw = dir / "synthetic.ac4", phones = dir / "synthetic.personalized_headphone";
@@ -173,6 +233,11 @@ void test(const fs::path& dir) {
         packets.insert(packets.end(), std::begin(fixture::stream), std::end(fixture::stream));
     write(raw, packets);
     const auto dry = decode_input(raw), wet = decode_input(raw, opts);
+    Bytes first(packets.begin(), packets.begin() + 4 + packets[2] * 256 + packets[3]);
+    sync_frames(dir / "sync.ac4", first);
+    failed_update(dir / "update.ac4", first, opts, dry, wet);
+    short_read(dir / "retry.ac4", dry);
+    callback_options(raw, opts);
     playback(raw, {}, Output::single, dry, {});
     playback(raw, opts, Output::single, {}, wet);
     playback(raw, opts, Output::paired, dry, wet);

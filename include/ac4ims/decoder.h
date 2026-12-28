@@ -89,6 +89,8 @@ public:
     std::uint64_t sample_count() const;
     std::uint64_t position() const;
     // Empty at EOF. The next read, seek or destruction invalidates the view.
+    // On failure the position is unchanged. A retry rebuilds decoder state
+    // from a checkpoint or the beginning, without skipping the failed frame.
     PcmView read();
     // Sample-exact. The next read resumes at the nearest available state
     // and advances through any uncached frames. The end position is valid.

@@ -17,7 +17,10 @@ class Bits {
     std::size_t pos_ = 0, end_;
 
 public:
-    explicit Bits(Bytes data) : data_(data), end_(8 * data.size()) {}
+    explicit Bits(Bytes data) : data_(data) {
+        require(data.size() <= SIZE_MAX / 8, "bitstream too large");
+        end_ = 8 * data.size();
+    }
     std::size_t left() const { return end_ - pos_; }
 
     void skip(std::size_t n) {
@@ -30,6 +33,10 @@ public:
         skip(n);
         child.end_ = pos_;
         return child;
+    }
+    Bits take_bytes(std::uint64_t n) {
+        require(n <= left() / 8, "truncated bitstream");
+        return take(static_cast<std::size_t>(n) * 8);
     }
     int bit() {
         require(pos_ < end_, "unexpected end of bitstream");

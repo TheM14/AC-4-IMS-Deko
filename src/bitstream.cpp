@@ -42,11 +42,13 @@ std::size_t sync_size(Bytes h) {
     require(h.size() >= 4 && h[0] == 0xac && (h[1] == 0x40 || h[1] == 0x41),
             "expected a contiguous AC40/AC41 sync stream");
     int n = h[2] * 256 + h[3];
-    if (n == 0xffff) {
+    bool extended = n == 0xffff;
+    if (extended) {
         require(h.size() >= 7, "truncated 24-bit frame size");
-        n = 3 + (h[4] << 16) + (h[5] << 8) + h[6];
+        n = (h[4] << 16) + (h[5] << 8) + h[6];
     }
-    return n + 4 + 2 * (h[1] & 1);
+    require(n > 0, "empty AC-4 sync frame");
+    return n + (extended ? 7 : 4) + 2 * (h[1] & 1);
 }
 
 Bytes unwrap(Bytes packet) {
@@ -117,11 +119,13 @@ Frame parse_frame(Bytes raw) {
     auto count = std::size_t(r.read(2));
     if (!count) count = r.variable(2) + 4;
     require(audio != presentation && highest < count, "invalid IMS substream index");
-    std::size_t start = 0, size = 0, total = base;
+    // Extended lengths can exceed size_t on 32-bit players. Validate the
+    // byte counts against the containing frame before converting to bits.
+    std::uint64_t start = 0, size = 0, total = base;
     for (std::size_t i = 0; i < count; ++i) {
         bool more = r.bit();
-        std::size_t n = r.read(10);
-        if (more) n += r.variable(2) << 10;
+        std::uint64_t n = r.read(10);
+        if (more) n += std::uint64_t(r.variable(2)) << 10;
         if (i == audio) {
             start = total;
             size = n;
@@ -131,11 +135,11 @@ Frame parse_frame(Bytes raw) {
     }
     r.align();
     require(total <= r.left() / 8, "substreams overrun payload");
-    r.skip(8 * start);
-    auto sub = r.take(8 * size);
-    std::size_t len = sub.read(15);
-    if (sub.bit()) len += sub.variable(7) << 15;
-    auto body = sub.take(len * 8);
+    r.skip(8 * static_cast<std::size_t>(start));
+    auto sub = r.take_bytes(size);
+    std::uint64_t len = sub.read(15);
+    if (sub.bit()) len += std::uint64_t(sub.variable(7)) << 15;
+    auto body = sub.take_bytes(len);
     return {sequence, iframe, body, sub};
 }
 
@@ -156,8 +160,8 @@ std::optional<Bits> ims_payload(Bits r) {
         for (int i = 0; i < 2; ++i)
             if (r.bit()) r.skip(1);
     if (r.bit()) r.skip(4);
-    std::size_t tools = r.read(7);
-    if (r.bit()) tools += r.variable(3) << 7;
+    std::uint64_t tools = r.read(7);
+    if (r.bit()) tools += std::uint64_t(r.variable(3)) << 7;
     require(!r.bit() && tools == 1, "unsupported tools metadata");
     std::optional<Bits> update;
     if (r.bit()) {
@@ -172,8 +176,7 @@ std::optional<Bits> ims_payload(Bits r) {
                 if (aligned) r.skip(2);
                 if (offset || aligned) r.skip(7);
             }
-            auto size = r.variable(8);
-            auto item = r.take(size * 8);
+            auto item = r.take_bytes(r.variable(8));
             if (id == 18) {
                 require(!update, "multiple IMS updates in one frame");
                 update = item;

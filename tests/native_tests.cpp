@@ -3,6 +3,7 @@
 #include <ac4ims/decoder.h>
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <iostream>
 #include <stdexcept>
 
@@ -63,6 +64,16 @@ void verify(std::span<const std::uint8_t> bytes, int mode, std::size_t fill, dou
     changed.assign(raw.begin(), raw.end());
     changed[15] = 2;  // bound the audio reader to one byte
     rejects([&] { ac4ims::Decoder().decode_frame(changed); });
+
+    auto oversized_audio = [&](std::initializer_list<std::uint8_t> extra) {
+        changed.assign(raw.begin(), raw.end());
+        changed[11] += static_cast<std::uint8_t>(extra.size());
+        changed[15] |= 1;
+        changed.insert(changed.begin() + 16, extra);
+        rejects([&] { ac4ims::Decoder().decode_frame(changed); });
+    };
+    oversized_audio({0xff, 0x00});        // +2^29 bytes overflows a 32-bit bit count
+    oversized_audio({0x0d, 0xff, 0x00});  // +2^32 bytes overflows the byte count itself
 }
 }  // namespace
 

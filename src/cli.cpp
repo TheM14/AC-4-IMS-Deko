@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -19,6 +20,12 @@ namespace {
 namespace fs = std::filesystem;
 using ac4ims::Sample;
 static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
+
+float pcm_float(double sample) {
+    if (!(std::abs(sample) <= std::numeric_limits<float>::max()))
+        throw std::runtime_error("sample outside float32 range");
+    return static_cast<float>(sample);
+}
 
 class Wave {
     fs::path path_;
@@ -75,7 +82,7 @@ public:
         for (auto& sample : block)
             for (double v : sample) {
                 peak_ = std::max(peak_, std::abs(v));
-                buffer[i++] = float(v);
+                buffer[i++] = pcm_float(v);
             }
         write(buffer.data(), i * sizeof(float));
         count_ += std::uint32_t(block.size());
@@ -116,11 +123,7 @@ void stream_pcm(const fs::path& path, const ac4ims::FileOptions& options, ac4ims
         auto block = decoder.read();
         std::size_t n = 0;
         auto append = [&](const Sample& pair) {
-            for (double x : pair) {
-                auto value = static_cast<float>(x);
-                if (!std::isfinite(value)) throw std::runtime_error("non-finite float output");
-                pcm[n++] = value;
-            }
+            for (double x : pair) pcm[n++] = pcm_float(x);
         };
         for (std::size_t i = 0; i < block.size(); ++i) {
             if (!block.stereo.empty()) append(block.stereo[i]);
@@ -171,7 +174,7 @@ int main(int argc, char** argv) try {
         else if (arg == "--paired")
             output = ac4ims::Output::paired;
         else if (arg == "--bands" || arg == "--limit" || arg == "--max-frames" || arg == "--headphones") {
-            if (++i == argc) throw std::runtime_error("missing option value");
+            if (++i == argc || !*argv[i]) throw std::runtime_error("missing option value");
             if (arg == "--bands") opts.bands = positive(argv[i]);
             if (arg == "--limit") opts.limit = positive(argv[i]);
             if (arg == "--max-frames") opts.max_frames = positive(argv[i]);
