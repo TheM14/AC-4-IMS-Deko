@@ -433,6 +433,19 @@ $$
 
 If the interval extends past the last regular block, one call to `drain_view()` retrieves $D$ samples from the remaining overlap and delay buffers for the same trim. The file contains exactly $n_1-n_0$ samples per channel. Room decay does not extend its duration.
 
+### 7.4 Output Gain, Sample Peaks and Integer Conversion
+
+The [CLI output stage](../src/pcm_output.cpp) applies the gain $g$ specified by `--gain-db` (default 0 dB) to the trimmed double-precision PCM before conversion to single precision. For each stereo pair, define
+
+$$
+x_c[s]=\operatorname{float32}\bigl(y_{\mathrm{file},c}[s]\,10^{g/20}\bigr),\qquad
+p_s=\max_{c\in\{L,R\}}|x_c[s]|,\qquad P=\max_s p_s.
+$$
+
+`peak` is $P$ and `peak level` is $20\log_{10}P$ dBFS, with silence at $-\infty$ dBFS. The number of sample frames above full scale is $\sum_s [p_s>1]$. The meter uses the actual samples without oversampling. Gain and metering leave the decoder history unchanged.
+
+Int24 output clamps $x$ to $[-1,1]$, multiplies by $2^{23}-1$ in single precision, truncates toward zero and writes the low 24 bits in little-endian order without dither. The two full-scale values map to $8388607$ and $-8388607$. Overloads are written as full-scale integers only when the user permits clipping.
+
 ---
 
 ## 8. Sample-Accurate Seeking and Sequential Decoding

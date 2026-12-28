@@ -36,7 +36,7 @@ else()
     target_compile_options(ac4ims PRIVATE -Wall -Wextra -Wpedantic -ffp-contract=off)
 endif()
 
-add_executable(ac4ims_cli src/cli.cpp)
+add_executable(ac4ims_cli src/cli.cpp src/pcm_output.cpp src/pcm_output.h)
 target_link_libraries(ac4ims_cli PRIVATE ac4ims)
 # Keep the MSVC import library path distinct from the static decoder.
 set_target_properties(ac4ims_cli PROPERTIES OUTPUT_NAME ac4ims ARCHIVE_OUTPUT_NAME ac4ims_cli)

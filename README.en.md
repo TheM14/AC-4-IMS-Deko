@@ -49,16 +49,32 @@ The following examples decode stereo, render binaural audio and decode the first
 ./build/ac4ims input.ac4 preview.wav --limit 75
 ```
 
-**WAV output is 48 kHz stereo IEEE float32.** Choose a new `.wav` path. The decoder preserves signal levels, so peaks can exceed full scale. Check the available headroom before converting to integer PCM. Each WAV is subject to the 4 GiB RIFF size limit. All `N` values in the table are positive integers.
+**WAV output defaults to 48 kHz stereo IEEE float32.** Use `--format int24` for 24-bit integer PCM. Choose a new `.wav` path. Each WAV is subject to the 4 GiB RIFF size limit. All `N` values in the table are positive integers.
 
 | Option | Effect |
 |---|---|
 | `--headphones PATH` | Load a listener profile and render binaural audio from IMS parameters. |
+| `--format F` | Choose `float32` or `int24` for WAV output. The mode-specific alternatives are `--speaker-format F` and `--binaural-format F`. Use one format option per invocation. |
+| `--gain-db X` | Apply −200 to +200 dB of output gain. The default is 0 dB. Negative values attenuate. |
+| `--clip-action A` | On int24 overload, choose `ask` (default), `abort`, `float32` or `continue`. |
 | `--bands N` | Keep the lowest N QMF bands, from 1 to 64. The default is 64. The sample rate stays the same. |
 | `--limit N` | Decode the first N coded frames, including any pre-roll hidden by the edit list, then trim to the presentation interval. |
 | `--max-frames N` | Reject inputs longer than N frames during indexing, even when `--limit` is set. |
 | `--stream` | Write an IMSF stream to standard output. Omit the WAV path. |
 | `--paired` | Emit both stereo and binaural audio. Requires `--stream` and `--headphones`. |
+
+### Sample peaks and int24 output
+
+The decoder applies no automatic attenuation, normalization or limiting. `peak` gives the largest absolute sample after gain and before integer conversion. `peak level` expresses the same value in dBFS. A sample frame counts once if either or both channels exceed 1 in absolute value.
+
+If int24 would clip, `ask` prompts you to switch to float32 (Enter), clip to full scale (`i`) or cancel (`a`). Without a terminal, both `ask` and `abort` report the peak and remove the incomplete file. The `float32` action switches formats only on overload. The `continue` action explicitly permits clipping.
+
+Use `abort` to check the whole track. For example, if the decoder reports +3.342 dBFS and suggests `--gain-db -3.45`, the second command leaves about 0.1 dB of headroom. The suggestion is the total gain for the next run. It takes effect only when you specify it.
+
+```sh
+./build/ac4ims input.m4a stereo24.wav --format int24 --clip-action abort
+./build/ac4ims input.m4a stereo24.wav --format int24 --gain-db -3.45
+```
 
 ### Reading audio from standard output
 
@@ -68,7 +84,7 @@ A web player can launch the decoder as a subprocess and read its binary output d
 ./build/ac4ims input.m4a --stream --headphones "listener.personalized_headphone" --paired > output.imsf
 ```
 
-An IMSF v1 stream starts with a 24-byte header. Integers and the interleaved `float32` PCM that follows are little-endian.
+An IMSF v1 stream starts with a 24-byte header. Integers and the interleaved `float32` PCM that follows are little-endian. The same `--gain-db` applies to both pairs. Peak reports go to standard error, with separate readings for stereo and binaural in paired mode.
 
 | Byte offset | Type | Value |
 |---:|---|---|
@@ -105,7 +121,7 @@ flowchart TB
 | Input and timing | [File indexing and seeking](src/media.cpp), [MP4 demultiplexing](src/mp4.cpp), [frames and substreams](src/bitstream.cpp) |
 | Stereo reconstruction | [ASF](src/asf.cpp), [IMDCT and QMF](src/transforms.cpp), [envelopes](src/envelopes.cpp), [high-frequency reconstruction](src/extension.cpp) |
 | Binaural rendering | [IMS matrices, hybrid filtering and room response](src/renderer.cpp), [room parameters](src/room.cpp) |
-| Output | [Decoder timing and delay compensation](src/decoder.cpp), [WAV and IMSF](src/cli.cpp) |
+| Output | [Decoder timing and delay compensation](src/decoder.cpp), [WAV and IMSF](src/pcm_output.cpp), [Command line](src/cli.cpp) |
 
 The table headers are grouped by function into [ASF](src/asf_tables.h), [A-SPX](src/aspx_tables.h), [QMF](src/qmf_tables.h), [IMS](src/ims_tables.h) and [bitstream syntax and Huffman tables](src/bitstream). The [mathematical model](docs/ac4-ims-math.en.md) explains scaling, parameter interpolation and state across frames.
 

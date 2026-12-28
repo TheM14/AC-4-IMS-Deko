@@ -49,16 +49,32 @@ CMake 和命令行的 `--version` 共用 [`<ac4ims/version.h>`](include/ac4ims/v
 ./build/ac4ims input.ac4 preview.wav --limit 75
 ```
 
-**WAV 使用 48 kHz 双声道 IEEE float32。** 请指定尚不存在的 `.wav` 文件。输出保留原始电平，峰值可能超过满刻度，转为整数 PCM 前请检查余量。单个 WAV 受 RIFF 的 4 GiB 大小限制。下表中的 `N` 均为正整数。
+**WAV 默认为 48 kHz 双声道 IEEE float32。** 用 `--format int24` 可写出 24 位整数 PCM。请指定尚不存在的 `.wav` 文件。单个 WAV 受 RIFF 的 4 GiB 大小限制。下表中的 `N` 均为正整数。
 
 | 选项 | 用途 |
 |---|---|
 | `--headphones PATH` | 载入听者配置，按 IMS 参数渲染双耳音频 |
+| `--format F` | WAV 格式为 `float32` 或 `int24`。也可按输出模式使用 `--speaker-format F` 或 `--binaural-format F`，三者选一 |
+| `--gain-db X` | 输出增益，范围 −200 至 +200 dB，默认 0 dB。负值表示衰减 |
+| `--clip-action A` | Int24 超满刻度时的处理方式，可选 `ask`（默认）、`abort`、`float32` 或 `continue` |
 | `--bands N` | 仅保留最低的 N 个 QMF 子带，范围 1 至 64，默认 64。采样率不变 |
 | `--limit N` | 只解码前 N 个编码帧，计入编辑列表隐藏的预卷，再按呈现区间裁切 |
 | `--max-frames N` | 建立索引时检查整个输入，超过 N 帧即报错，即使同时指定了 `--limit` |
 | `--stream` | 通过标准输出发送 IMSF 音频流，省略 WAV 路径 |
 | `--paired` | 同时输出立体声和双耳音频，需同时指定 `--stream` 和 `--headphones` |
+
+### 采样峰值与 Int24 输出
+
+解码器不自动衰减、归一化或限幅。`peak` 显示应用增益后、整数转换前的最大采样绝对值，`peak level` 以 dBFS 表示同一峰值。任一声道的绝对值超过 1 时，超满刻度计数加一。左右声道同时超出也只计一次。
+
+Int24 可能削波时，`ask` 在终端中询问是否改写为 Float32（回车）、截断到满刻度（`i`）或取消（`a`）。非交互运行时，`ask` 和 `abort` 均报告峰值并删除未完成的文件。`float32` 仅在超满刻度时切换格式，`continue` 明确允许削波。
+
+例如，先用 `abort` 检查整段。若程序报告 +3.342 dBFS 并建议 `--gain-db -3.45`，可用第二条命令重试，留出约 0.1 dB 余量。建议值是下次运行的总增益，需手动指定。
+
+```sh
+./build/ac4ims input.m4a stereo24.wav --format int24 --clip-action abort
+./build/ac4ims input.m4a stereo24.wav --format int24 --gain-db -3.45
+```
 
 ### 从标准输出读取音频
 
@@ -68,7 +84,7 @@ CMake 和命令行的 `--version` 共用 [`<ac4ims/version.h>`](include/ac4ims/v
 ./build/ac4ims input.m4a --stream --headphones "listener.personalized_headphone" --paired > output.imsf
 ```
 
-IMSF v1 的流头固定为 24 字节。整数和后续交错的 `float32` PCM 均使用小端字节序。
+IMSF v1 的流头固定为 24 字节。整数和后续交错的 `float32` PCM 均使用小端字节序。`--gain-db` 同时作用于两路。峰值报告写入标准错误流，双路模式分别报告立体声和双耳峰值。
 
 | 字节偏移 | 类型 | 内容 |
 |---:|---|---|
@@ -105,7 +121,7 @@ flowchart TB
 | 输入与时间轴 | [文件索引与定位](src/media.cpp)、[MP4 解复用](src/mp4.cpp)、[帧与子流](src/bitstream.cpp) |
 | 立体声重建 | [ASF](src/asf.cpp)、[IMDCT 与 QMF](src/transforms.cpp)、[包络](src/envelopes.cpp)、[高频重建](src/extension.cpp) |
 | 双耳渲染 | [IMS 矩阵、混合滤波与房间声](src/renderer.cpp)、[房间参数](src/room.cpp) |
-| 输出 | [解码时序与延迟补偿](src/decoder.cpp)、[WAV 与 IMSF](src/cli.cpp) |
+| 输出 | [解码时序与延迟补偿](src/decoder.cpp)、[WAV 与 IMSF](src/pcm_output.cpp)、[命令行](src/cli.cpp) |
 
 固定表按用途分为 [ASF](src/asf_tables.h)、[A-SPX](src/aspx_tables.h)、[QMF](src/qmf_tables.h)、[IMS](src/ims_tables.h) 和[码流语法与 Huffman 表](src/bitstream)。[数学模型](docs/ac4-ims-math.md)说明各阶段的尺度、参数插值和跨帧状态。
 
