@@ -55,6 +55,8 @@ The following examples decode stereo, render binaural audio and decode the first
 |---|---|
 | `--headphones PATH` | Load a listener profile and render binaural audio from IMS parameters. |
 | `--format F` | Choose `float32` or `int24` for WAV output. The mode-specific alternatives are `--speaker-format F` and `--binaural-format F`. Use one format option per invocation. |
+| `--dialnorm` | Enable Dialnorm with a default target of −31 dBFS. Off by default. |
+| `--ac-4-target-level X` | Set an integer target from −31 to −1 dBFS. Without `--dialnorm`, the CLI warns and ignores this option. |
 | `--gain-db X` | Apply −200 to +200 dB of output gain. The default is 0 dB. Negative values attenuate. |
 | `--clip-action A` | On int24 overload, choose `ask` (default), `abort`, `float32` or `continue`. |
 | `--bands N` | Keep the lowest N QMF bands, from 1 to 64. The default is 64. The sample rate stays the same. |

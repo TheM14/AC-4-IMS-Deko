@@ -263,6 +263,19 @@ void test(const fs::path& dir) {
     opts.headphones = phones;
     auto room = decode_input(raw, opts);
     playback(raw, opts, Output::paired, low, room);
+
+    // Vary presentation levels across seek points. MP4 uses only the raw
+    // access units, so the original sync CRCs are discarded by movie().
+    for (std::size_t pos = 0, i = 0; pos < packets.size(); ++i) {
+        packets.at(pos + 4 + 13) = std::uint8_t((i * 17) % 128);
+        pos += 4 + packets[pos + 2] * 256 + packets[pos + 3] + 2 * (packets[pos + 1] & 1);
+    }
+    write(mov, movie(packets, true));
+    opts = {};
+    opts.target_level = -31;
+    auto scaled = decode_input(mov, opts);
+    opts.headphones = phones;
+    playback(mov, opts, Output::paired, scaled, decode_input(mov, opts));
 }
 }  // namespace
 

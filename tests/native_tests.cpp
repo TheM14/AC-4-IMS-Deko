@@ -54,6 +54,29 @@ double energy(std::span<const ac4ims::Sample> pcm) {
     return result;
 }
 
+void verify_dialnorm() {
+    using namespace ac4ims::detail;
+    auto raw = unwrap(simple);
+    std::vector<std::uint8_t> packet(raw.begin(), raw.end());
+    ac4ims::Decoder off, on({64, {}, -31});
+    packet[13] = 124;  // -31 dBFS, unity
+    check(on.decode_frame(packet).pcm == off.decode_frame(raw).pcm);
+    packet[13] = 81;  // -20.25 dBFS, takes effect on the next QMF block
+    check(on.decode_frame(packet).pcm == off.decode_frame(raw).pcm);
+    auto tail = on.drain(), reference = off.drain();
+    double gain = std::exp2(-10.75 / 6);
+    check(energy(std::span(reference).last(64)) > 0);
+    for (auto i = tail.size() - 64; i < tail.size(); ++i)
+        for (int ch = 0; ch < 2; ++ch) check(std::abs(tail[i][ch] - gain * reference[i][ch]) < 1e-14);
+
+    on.reset();
+    packet[13] = 0x80;  // additional data cannot spill into the audio substream
+    rejects([&] { on.decode_frame(packet); });
+    packet[10] = 3 << 3;  // three presentation bytes, including one byte of additional data
+    packet.insert(packet.begin() + 14, {0xff, 81 << 1});
+    check(parse_frame(packet).dialnorm_bits() == 81);
+}
+
 void verify(std::span<const std::uint8_t> bytes, int mode, std::size_t fill, double initial, double final,
             double right) {
     ac4ims::Decoder decoder;
@@ -100,10 +123,13 @@ void verify(std::span<const std::uint8_t> bytes, int mode, std::size_t fill, dou
 
 int main() try {
     verify_metadata();
+    verify_dialnorm();
     verify(simple, 0, 6, 0.011536541321994056, 0.06175446122569751, -0.009500812032801795);
     verify(aspx, 1, 1, 0.011543325070735598, 0.009206119325863595, -0.002150724221607609);
     rejects([] { ac4ims::Decoder d({0, {}}); });
     rejects([] { ac4ims::Decoder d({65, {}}); });
+    rejects([] { ac4ims::Decoder d({64, {}, -32}); });
+    rejects([] { ac4ims::Decoder d({64, {}, 1}); });
     rejects([] { ac4ims::Decoder d({}, ac4ims::Output::paired); });
     check(energy(ac4ims::Decoder().drain()) == 0);
     return 0;

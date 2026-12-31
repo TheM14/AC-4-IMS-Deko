@@ -55,6 +55,8 @@ CMake 和命令行的 `--version` 共用 [`<ac4ims/version.h>`](include/ac4ims/v
 |---|---|
 | `--headphones PATH` | 载入听者配置，按 IMS 参数渲染双耳音频 |
 | `--format F` | WAV 格式为 `float32` 或 `int24`。也可按输出模式使用 `--speaker-format F` 或 `--binaural-format F`，三者选一 |
+| `--dialnorm` | 启用 Dialnorm（默认关闭），目标电平默认为 −31 dBFS |
+| `--ac-4-target-level X` | 设置 −31 至 −1 dBFS 的整数目标。未启用 `--dialnorm` 时提示并忽略此选项 |
 | `--gain-db X` | 输出增益，范围 −200 至 +200 dB，默认 0 dB。负值表示衰减 |
 | `--clip-action A` | Int24 超满刻度时的处理方式，可选 `ask`（默认）、`abort`、`float32` 或 `continue` |
 | `--bands N` | 仅保留最低的 N 个 QMF 子带，范围 1 至 64，默认 64。采样率不变 |

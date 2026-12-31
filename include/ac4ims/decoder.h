@@ -16,6 +16,7 @@ using Sample = std::array<double, 2>;  // L, R
 struct Options {
     int bands = 64;
     std::filesystem::path headphones;  // empty selects the stereo core
+    int target_level = 0;              // Dialnorm target in dBFS (-31..-1), 0 disables.
 };
 
 struct Block {

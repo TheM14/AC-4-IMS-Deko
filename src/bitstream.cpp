@@ -121,32 +121,49 @@ Frame parse_frame(Bytes raw) {
     require(audio != presentation && highest < count, "invalid IMS substream index");
     // Extended lengths can exceed size_t on 32-bit players. Validate the
     // byte counts against the containing frame before converting to bits.
-    std::uint64_t start = 0, size = 0, total = base;
+    struct Range {
+        std::uint64_t start, size;
+    };
+    Range sound{}, pres{};
+    std::uint64_t total = base;
     for (std::size_t i = 0; i < count; ++i) {
         bool more = r.bit();
         std::uint64_t n = r.read(10);
         if (more) n += std::uint64_t(r.variable(2)) << 10;
-        if (i == audio) {
-            start = total;
-            size = n;
-        }
+        if (i == audio) sound = {total, n};
+        if (i == presentation) pres = {total, n};
         total += n;
         require(total <= raw.size(), "substreams overrun frame");
     }
     r.align();
     require(total <= r.left() / 8, "substreams overrun payload");
-    r.skip(8 * static_cast<std::size_t>(start));
-    auto sub = r.take_bytes(size);
+    auto substream = [&](Range range) {
+        Bits reader = r;
+        reader.skip(8 * static_cast<std::size_t>(range.start));
+        return reader.take_bytes(range.size);
+    };
+    auto sub = substream(sound);
     std::uint64_t len = sub.read(15);
     if (sub.bit()) len += std::uint64_t(sub.variable(7)) << 15;
     auto body = sub.take_bytes(len);
-    return {sequence, iframe, body, sub};
+    return {sequence, iframe, body, sub, substream(pres)};
+}
+
+// AC-4 Part 2, 6.2.2.3. Alternative presentations are rejected in the TOC.
+int Frame::dialnorm_bits() const {
+    auto r = presentation;
+    if (r.bit()) {  // b_additional_data
+        auto bytes = 1 + r.escaped(4, 2);
+        r.align();
+        r.take_bytes(bytes);
+    }
+    return r.read(7);
 }
 
 std::optional<Bits> ims_payload(Bits r) {
     if (r.bit()) {
         if (r.bit()) {
-            r.skip(8);
+            r.skip(8);  // substream_loudness_bits, independent of presentation Dialnorm
             require(!r.bit(), "extended substream loudness");
         }
         if (r.bit()) r.skip(5);

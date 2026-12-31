@@ -81,7 +81,8 @@ public:
 struct Frame {
     int sequence;
     bool iframe;
-    Bits audio, metadata;
+    Bits audio, metadata, presentation;
+    int dialnorm_bits() const;
 };
 Frame parse_frame(Bytes raw);
 std::optional<Bits> ims_payload(Bits metadata);

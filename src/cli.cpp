@@ -2,6 +2,7 @@
 #include <ac4ims/version.h>
 #include <cerrno>
 #include <charconv>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -12,13 +13,17 @@ namespace {
 namespace fs = std::filesystem;
 using namespace ac4ims::cli;
 
-int positive(const fs::path& arg) {
+int integer(const fs::path& arg, int low, int high, const char* error) {
     auto s = arg.string();
     int value;
     auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), value);
-    if (ec != std::errc{} || end != s.data() + s.size() || value <= 0)
-        throw std::runtime_error("expected a positive integer");
+    if (ec != std::errc{} || end != s.data() + s.size() || value < low || value > high)
+        throw std::runtime_error(error);
     return value;
+}
+
+int positive(const fs::path& arg) {
+    return integer(arg, 1, INT_MAX, "expected a positive integer");
 }
 
 double gain_db(const fs::path& arg) {
@@ -54,10 +59,11 @@ int main(int argc, char** argv) try {
 #endif
     ac4ims::FileOptions opts;
     opts.seek_points = 0;
-    bool stream = false;
+    bool stream = false, dialnorm = false;
     auto output = ac4ims::Output::single;
     WaveOptions wave;
-    fs::path format_arg;
+    fs::path format_arg, target_arg;
+    const auto target_prefix = fs::path("--ac-4-target-level=").native();
     bool clip_set = false;
     double db = 0;
     std::vector<fs::path> args;
@@ -77,6 +83,8 @@ int main(int argc, char** argv) try {
                          "ac4ims --version\n"
                          "  --headphones PROFILE  Render binaural audio instead of the stereo core\n"
                          "  --bands 1..64  --limit FRAMES  --max-frames FRAMES\n"
+                         "  --dialnorm            Enable Dialnorm (default off, target -31 dBFS)\n"
+                         "  --ac-4-target-level X Set the target in dBFS (-31 to -1), requires --dialnorm\n"
                          "  --gain-db DB          Manual gain from -200 to 200 dB (default 0)\n"
                          "  --format F            WAV format float32 (default) or int24\n"
                          "  --speaker-format F    WAV format for the stereo core\n"
@@ -99,7 +107,15 @@ int main(int argc, char** argv) try {
             opts.max_frames = positive(value());
         else if (arg == "--headphones")
             opts.headphones = value();
-        else if (arg == "--gain-db")
+        else if (arg == "--dialnorm")
+            dialnorm = true;
+        else if (arg == "--ac-4-target-level" || arg.native().starts_with(target_prefix)) {
+            target_arg = arg == "--ac-4-target-level" ? value()
+                                                      : fs::path(arg.native().substr(target_prefix.size()));
+            if (target_arg == "=") target_arg = value();
+            if (target_arg.empty() || target_arg.native().starts_with(fs::path("--").native()))
+                throw std::runtime_error("missing --ac-4-target-level value");
+        } else if (arg == "--gain-db")
             db = gain_db(value());
         else if (arg == "--format" || arg == "--speaker-format" || arg == "--binaural-format") {
             if (!format_arg.empty()) throw std::runtime_error("specify only one WAV format option");
@@ -113,6 +129,12 @@ int main(int argc, char** argv) try {
         else
             args.push_back(arg);
     }
+    if (dialnorm) {
+        opts.target_level = target_arg.empty() ? -31 : integer(
+            target_arg, -31, -1, "--ac-4-target-level expects an integer from -31 to -1");
+    } else if (!target_arg.empty())
+        std::cerr << "ac4ims: --dialnorm is disabled, ignoring --ac-4-target-level\n";
+
     bool headphones = !opts.headphones.empty();
     if (stream) {
         if (args.size() != 1) throw std::runtime_error("expected INPUT --stream, see --help");
