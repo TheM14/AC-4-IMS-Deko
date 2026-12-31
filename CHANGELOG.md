@@ -2,6 +2,13 @@
 
 [English](CHANGELOG.en.md)
 
+## v0.1.1
+
+**立体声和双耳输出均支持 Dolby Dialnorm。** 默认关闭。启用后，解码器根据呈现子流中的对白参考电平调整增益。
+
+- 用 `--dialnorm` 启用，默认目标为 −31 dBFS。可用 `--ac-4-target-level` 指定 −31 至 −1 dBFS 的整数目标。单独指定目标时，程序会提示并忽略该选项。
+- C++ 接口可通过 `Options::target_level` 或 `FileOptions::target_level` 设置目标电平，设为 `0` 关闭。
+
 ## v0.1.0
 
 **AC-4-IMS-Deko 支持将 AC-4 Immersive Stereo（IMS）解码为普通立体声或双耳音频。** Windows、Linux 和 macOS 均提供命令行工具 `ac4ims` 和 C++20 静态库。

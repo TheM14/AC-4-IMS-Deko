@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md)
 
+## v0.1.1
+
+**Stereo and binaural output now support Dolby Dialnorm.** It is off by default. When enabled, the decoder adjusts gain using the dialogue reference level in the presentation substream.
+
+- Use `--dialnorm` to enable the default target of −31 dBFS. Use `--ac-4-target-level` to set an integer target from −31 to −1 dBFS. Without `--dialnorm`, the CLI warns and ignores the target.
+- In C++, set `Options::target_level` or `FileOptions::target_level` to the desired level in dBFS. Set it to `0` to disable Dialnorm.
+
 ## v0.1.0
 
 **AC-4-IMS-Deko decodes AC-4 Immersive Stereo (IMS) to stereo or binaural audio.** The `ac4ims` command-line tool and C++20 static library are available for Windows, Linux and macOS.

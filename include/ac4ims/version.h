@@ -3,6 +3,6 @@
 namespace ac4ims {
 
 // The library, CLI and CMake project share this version.
-inline constexpr char version[] = "0.1.0";
+inline constexpr char version[] = "0.1.1";
 
 }  // namespace ac4ims
