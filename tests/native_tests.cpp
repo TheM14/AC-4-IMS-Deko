@@ -3,6 +3,7 @@
 #include <ac4ims/decoder.h>
 #include "../src/asf_tables.h"
 #include "../src/aspx.h"
+#include "../src/aspx_tables.h"
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
@@ -162,6 +163,39 @@ void verify_envelope_limits() {
          {0x08, 0x0f, 0xc0, 0xff, 0x7f, 0xff, 0xfe, 0xff, 0xff, 0xdf, 0xe8});
 }
 
+void verify_synchronous_companding() {
+    using namespace ac4ims::detail;
+    // A-SPX, synchronous companding, silent core and a 28-band low end.
+    constexpr std::uint8_t audio[] = {0x53, 0xd0, 0x79, 0x80, 0x2c, 0x00, 0x0b, 0x00,
+                                      0x02, 0x20, 0x00, 0x40, 0x00, 0x08, 0x00, 0x00};
+    Bits bits(audio);
+    bits.skip(2);
+    aspx::Parser parser;
+    aspx::FrameControl frame;
+    parser.header(bits, true, frame);
+    Spectrum pair[2];
+    decode_stereo(bits, 1, pair);
+    parser.envelopes(bits, true, frame);
+    check(frame.compand.sync && frame.compand.on[0] && frame.grid->sbx == 28);
+
+    aspx::Timeline timeline;
+    Stereo q{};
+    timeline.process(q, std::move(frame));
+    // One tiny input in the left channel. Synchronization halves its
+    // single-channel gain. All other low-band slots must remain zero.
+    constexpr double x = 1e-40;
+    q[0][0][0] = x * tables::phase[0];
+    timeline.process(q, {});
+    double gain = std::pow(2.0 * 0.9105 * x / 28, 7.0 / 13);
+    for (int ch = 0; ch < 2; ++ch)
+        for (int t = 0; t < 32; ++t)
+            for (int k = 0; k < 28; ++k)
+                if (!ch && t == 6 && !k)
+                    check(std::abs(q[ch][t][k] / (x * gain) - tables::phase[0]) < 1e-12);
+                else
+                    check(q[ch][t][k] == Complex{});
+}
+
 void verify_metadata() {
     using namespace ac4ims::detail;
     // Each synthetic metadata block contains the same unaligned EMDF
@@ -259,6 +293,7 @@ int main() try {
     verify_noise_fill();
     verify_stereo_prediction();
     verify_envelope_limits();
+    verify_synchronous_companding();
     verify_metadata();
     verify_dialnorm();
     verify(simple, 0, 6, 0.011536541321994056, 0.06175446122569751, -0.009500812032801795);
