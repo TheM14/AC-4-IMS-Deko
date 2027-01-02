@@ -96,6 +96,16 @@ void verify_envelope_limits() {
     auto test = [&](bool coarse, Packet initial, Packet low, Packet high) {
         Parser start;
         read(start, initial, true);
+        if (!coarse) {
+            // At signal index -24 the two extreme pan codes (0 and 24)
+            // must exchange the channels, including the very weak side.
+            Parser a = start, b = start;
+            auto first = read(a, Packet{0x03, 0xf0, 0x3f, 0xf1, 0xeb, 0xfd, 0xbf, 0x68}, false);
+            auto second = read(b, Packet{0x03, 0xf0, 0x3f, 0xf1, 0xef, 0xbf, 0xdf, 0xed, 0xfb, 0x40}, false);
+            double weak = first.channels[0].signal[0][0], strong = first.channels[1].signal[0][0];
+            check(weak == second.channels[1].signal[0][0] && strong == second.channels[0].signal[0][0]);
+            check(std::abs(weak * 4096 - strong) < 1e-15 && std::abs(weak + strong - 0.03125) < 1e-15);
+        }
         for (bool upper : {false, true}) {
             Parser at_limit = start;
             auto f = read(at_limit, upper ? high : low, false);
