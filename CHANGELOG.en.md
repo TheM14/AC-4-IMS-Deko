@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md)
 
+## v0.1.3
+
+**Stereo and binaural decoding now continue when an A-SPX envelope index goes out of range.** The decoder preserves the core audio and skips high-frequency extension only during the affected intervals. Truncated frames and invalid syntax still cause decoding to fail.
+
+- With independently coded channels, high-frequency extension continues on the unaffected channel. With balance coding, it stops and resumes on both channels together.
+- The decoder tracks signal and noise references separately. A valid frequency-differential envelope can restore a lost reference, allowing high-frequency extension to resume within the same frame.
+
 ## v0.1.2
 
 **Binaural decoding now continues when frames omit IMS spatial parameter updates.** The renderer preserves the original stereo pair until the first update. During later gaps, it finishes the current interpolation and holds the resulting mix until the next update.
