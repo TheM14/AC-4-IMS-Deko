@@ -46,7 +46,7 @@ E_{\mathcal B}=\frac{1}{\lvert\mathcal B\rvert}\sum_{j\in\mathcal B} C_j^2,
 \qquad \lambda=1.44269504\ln E_{\mathcal B}.
 $$
 
-With noise filling enabled, the first nonempty band initializes $\lambda$, or the decoder uses $-1000$ if all bands are empty. A scan in coding order updates $\lambda$ at each nonempty band. An empty band stays silent for a fill index $u=0$. Otherwise the decoder updates $\lambda\leftarrow\lambda+u-17$ and scales the noise sequence by $2^{\lambda/2}$. Both channels consume the same sequence in decoding order, seeded by the frame sequence number.
+With noise filling enabled, the first nonempty band initializes $\lambda$, or the decoder uses $-1000$ if all bands are empty. The relative step count $d$ starts at zero. Each nonempty band updates $\lambda$ and resets $d$ to zero. An empty band stays silent for a fill index $u=0$. Otherwise the decoder adds $u-17$ to $d$ and scales the noise by $2^{(\lambda+\operatorname{clamp}(d,-64,56))/2}$. The next band uses the full accumulated $d$. Both channels consume the same sequence in decoding order, seeded by the frame sequence number.
 
 ### 2.2 Inverse Stereo Matrix and Time-Domain Overlap
 

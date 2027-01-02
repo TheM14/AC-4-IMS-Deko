@@ -8,6 +8,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 constexpr std::uint8_t simple[] = {0xac, 0x41, 0x00, 0x1a, 0x80, 0x07, 0x78, 0x1c, 0x00, 0x00, 0x09,
@@ -56,6 +57,25 @@ void verify_noise_fill() {
                 check(std::abs(ch.values[k] - expected) < 1e-10);
             }
         }
+    }
+
+    // Same pilot and sequence. The first channel now requests +4 sixteen
+    // times, -16 nine times, +4 five times and finally a zero delta.
+    constexpr std::uint8_t extreme[] = {
+        0x38, 0x00, 0xf0, 0x81, 0xff, 0x97, 0x8e, 0x38, 0xe3, 0x8e, 0x38, 0xe3, 0x8e,
+        0x38, 0xe3, 0x8e, 0x38, 0xe3, 0x81, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x81,
+        0x1c, 0x71, 0xc7, 0x1d, 0x83, 0xc2, 0x07, 0xfe, 0x5c};
+    Spectrum flat[2], varied[2];
+    Bits ref(audio), test(extreme);
+    ref.skip(2);
+    test.skip(2);
+    decode_stereo(ref, 5, flat);
+    decode_stereo(test, 5, varied);
+    // An excursion beyond either limit must not shift subsequent bands.
+    for (auto [line, steps] : {std::pair{60, 56}, {68, 56}, {76, 56}, {84, 48},
+                               {148, -64}, {160, -64}, {220, -64}, {240, -60}}) {
+        double expected = std::ldexp(flat[0].values[line], steps / 2);
+        check(std::abs(varied[0].values[line] / expected - 1) < 1e-12);
     }
 }
 

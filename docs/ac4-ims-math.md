@@ -46,7 +46,7 @@ E_{\mathcal B}=\frac{1}{\lvert\mathcal B\rvert}\sum_{j\in\mathcal B} C_j^2,
 \qquad \lambda=1.44269504\ln E_{\mathcal B}.
 $$
 
-启用噪声填充时，用首个非空带初始化 $\lambda$，全为空带时初值为 $-1000$。顺序扫描各带，遇到非空带就更新 $\lambda$。空带的填充索引 $u=0$ 时保持静音，否则先令 $\lambda\leftarrow\lambda+u-17$，再以 $2^{\lambda/2}$ 缩放噪声序列。两声道按解码顺序使用由帧序号初始化的同一序列。
+启用噪声填充时，用首个非空带初始化 $\lambda$，全为空带时初值为 $-1000$。相对步数 $d$ 从 0 开始。顺序扫描各带，遇到非空带就更新 $\lambda$ 并将 $d$ 清零。空带的填充索引 $u=0$ 时保持静音，否则令 $d\leftarrow d+u-17$，以 $2^{(\lambda+\operatorname{clamp}(d,-64,56))/2}$ 缩放噪声，下一带仍用完整的 $d$ 累加。两声道按解码顺序使用由帧序号初始化的同一序列。
 
 ### 2.2 立体声逆矩阵与时域交叠
 

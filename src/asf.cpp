@@ -165,7 +165,7 @@ void decode_channel(Bits& r, const Layout& groups, Noise& noise, Spectrum& out) 
 
     int scale = r.read(8);
     bool first = true;
-    double previous = -1000;
+    double reference = -1000;
     for (auto& band : bands) {
         auto start = quant.begin() + band.begin;
         auto stop = quant.begin() + band.end;
@@ -179,19 +179,22 @@ void decode_channel(Bits& r, const Layout& groups, Noise& noise, Spectrum& out) 
             band.energy += v * v;
         }
         band.energy /= band.end - band.begin;
-        if (first) previous = 1.44269504 * std::log(band.energy);
+        if (first) reference = 1.44269504 * std::log(band.energy);
         first = false;
     }
     if (r.bit()) {
+        int steps = 0;
         for (auto& band : bands) {
             if (band.energy > 0) {
-                previous = 1.44269504 * std::log(band.energy);
+                reference = 1.44269504 * std::log(band.energy);
+                steps = 0;
                 continue;
             }
             int idx = r.symbol(tables::spectral[12]);
             if (!idx) continue;
-            previous += idx - 17;
-            double amplitude = std::pow(2.0, 0.5 * previous);
+            // Bound the relative gain only. The next delta uses the full sum.
+            steps += idx - 17;
+            double amplitude = std::pow(2.0, 0.5 * (reference + std::clamp(steps, -64, 56)));
             for (int j = band.begin; j < band.end; ++j) coded[j] = noise.next() * amplitude;
         }
     }
