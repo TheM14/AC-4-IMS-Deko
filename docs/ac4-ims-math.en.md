@@ -257,7 +257,7 @@ $$
 \qquad C_j=C_{j-1}+\Delta C,\qquad 1\le j\le T.
 $$
 
-Ignoring rounding, $C_j=C_0+j\Delta C$. A one-frame update reaches its target on slot 32, whereas a two-frame update reaches its midpoint there. A frame with no new payload continues the same ramp while coverage remains. A missing update after coverage expires is an error.
+Ignoring rounding, $C_j=C_0+j\Delta C$. A one-frame update reaches its target on slot 32, whereas a two-frame update reaches its midpoint there. The renderer preserves the stereo pair until the first update. If subsequent frames omit payload 18, it finishes the current ramp and holds the matrix coefficients until the next update.
 
 Let $b=b(k)$ denote the expanded parameter band and $L_k=[k<3]$. Both the direct signal $D_e$ at each ear and the room send $S$ use the original pair of inputs.
 

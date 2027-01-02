@@ -171,6 +171,49 @@ void sync_frames(const fs::path& path, const Bytes& frame) {
     }
 }
 
+void missing_updates(const fs::path& path, Bytes frame, const FileOptions& opts) {
+    // Preserve the SIMPLE audio and replace the metadata with a valid
+    // tools field and no EMDF. Start in stereo, then hold a nontrivial mix.
+    auto empty = frame;
+    empty.resize(30);
+    empty[3] = 26;
+    empty[15] = 12;
+    empty[29] = 0x20;
+    // The next fixture packet uses temporal differences from the first.
+    Bytes rest(std::begin(fixture::stream) + frame.size(), std::end(fixture::stream));
+    write(path, empty + rest);
+    rejects([&] { decode_input(path, opts); });
+
+    auto error = [](Pcm a, Pcm b) {
+        check(a.size() == b.size(), "metadata gap changed the output length");
+        double peak = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+            for (int ch = 0; ch < 2; ++ch) {
+                check(std::isfinite(a[i][ch] - b[i][ch]), "non-finite output");
+                peak = std::max(peak, std::abs(a[i][ch] - b[i][ch]));
+            }
+        return peak;
+    };
+    for (int span : {1, 2}) {
+        if (span == 2) frame[39] |= 0x80;  // frames left in payload 18
+        Bytes held = empty + empty + frame, repeated = held;
+        for (int i = 1; i <= 66; ++i) {
+            held.insert(held.end(), empty.begin(), empty.end());
+            const auto& packet = i % span ? empty : frame;
+            repeated.insert(repeated.end(), packet.begin(), packet.end());
+        }
+        write(path, repeated + rest);
+        const auto reference = decode_input(path, opts);
+        write(path, held + rest);
+        const auto dry = decode_input(path), wet = decode_input(path, opts);
+        check(error(Pcm(dry).first(frame_size), Pcm(wet).first(frame_size)) < 1e-13, "startup mix");
+        auto at_gap = [](Pcm pcm) { return pcm.subspan(64 * frame_size, frame_size); };
+        check(error(at_gap(dry), at_gap(wet)) > 1e-6, "lost IMS mix");
+        check(error(reference, wet) < 1e-13, "IMS hold differs from repeated updates");
+        playback(path, opts, Output::paired, dry, wet);
+    }
+}
+
 void failed_update(const fs::path& path, const Bytes& frame, const FileOptions& opts, Pcm dry, Pcm wet) {
     // Keep the audio intact but clear the tools field of the second
     // SIMPLE packet. IMS parsing fails after the paired core advances.
@@ -235,6 +278,7 @@ void test(const fs::path& dir) {
     const auto dry = decode_input(raw), wet = decode_input(raw, opts);
     Bytes first(packets.begin(), packets.begin() + 4 + packets[2] * 256 + packets[3]);
     sync_frames(dir / "sync.ac4", first);
+    missing_updates(dir / "hold.ac4", first, opts);
     failed_update(dir / "update.ac4", first, opts, dry, wet);
     short_read(dir / "retry.ac4", dry);
     callback_options(raw, opts);

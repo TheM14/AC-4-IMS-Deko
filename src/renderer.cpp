@@ -186,14 +186,10 @@ void Renderer::render(Slot& left, Slot& right) {
 
 void Renderer::process(Stereo& q, const Frame* frame) {
     std::optional<Update> next;
-    if (frame) {
-        if (auto payload = ims_payload(frame->metadata)) {
-            next = parse(*payload);
-            covered_ = next->span;
-        }
-        require(covered_ > 0, "missing IMS headphone parameter update");
-        --covered_;
-    }
+    // Without a new payload, finish the current ramp and hold the mix.
+    // Before the first update the direct path is the identity.
+    if (frame)
+        if (auto payload = ims_payload(frame->metadata)) next = parse(*payload);
     if (pending_) {
         remaining_ = pending_->span * 32;
         for (int b = 0; b < 19; ++b)

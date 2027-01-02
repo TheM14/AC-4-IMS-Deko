@@ -30,7 +30,7 @@ class Renderer {
     };
     Room room_;
     Plane prior_[3]{};
-    int covered_ = 0, remaining_ = 0;
+    int remaining_ = 0;
     Coefficients current_{}, step_{};
     std::optional<Update> pending_;
     Complex previous_[2][3]{};
