@@ -125,6 +125,7 @@ void flags(Bits& r, Flags& dest, int n) {
 
 struct Deltas {
     bool dir[2][5]{};
+    bool valid[2][5]{};
     Row signal[5]{}, noise[2]{};
 };
 
@@ -138,13 +139,19 @@ void decode_rows(Bits& r, bool noise, bool pan, const Grid& g, const Timing& t, 
     const int minimum = noise ? 0 : -12 * scale;
     const int maximum = (pan ? 24 : noise ? 29 : 35) * scale;
     auto& prior = noise ? h.noise : h.signal;
+    auto& prior_valid = noise ? h.noise_valid : h.signal_valid;
     for (int i = 0; i < (noise ? t.noise_count() : t.count); ++i) {
         auto& row = noise ? d.noise[i] : d.signal[i];
         bool time = d.dir[noise][i];
+        bool valid = !time || prior_valid;
         const auto& edges = noise ? g.noise : g.signal(t.fine[i]);
         int count = int(edges.size()) - 1;
         int acc = 0;
         for (int j = 0; j < count; ++j) {
+            // Even an unusable row must consume all its symbols. A truncated
+            // or malformed code still fails in the bit reader.
+            int delta = r.symbol(tables::extension[base + (time ? 2 : int(j != 0))]);
+            if (!valid) continue;
             if (time) {
                 int ref = j;
                 if (!noise && t.fine[i] != h.fine) {
@@ -153,11 +160,12 @@ void decode_rows(Bits& r, bool noise, bool pan, const Grid& g, const Timing& t, 
                 }
                 acc = prior[ref];
             }
-            int delta = r.symbol(tables::extension[base + (time ? 2 : int(j != 0))]);
             acc += delta * (pan ? 2 : 1);
-            require(acc >= minimum && acc <= maximum, "A-SPX envelope index out of range");
+            valid = acc >= minimum && acc <= maximum;
             row[j] = acc;
         }
+        prior_valid = d.valid[noise][i] = valid;
+        if (!valid) continue;
         prior = row;
         if (!noise) {
             h.fine = t.fine[i];
@@ -172,6 +180,11 @@ void dequantize(FrameControl& f, const Deltas (&d)[2], bool balance) {
         Control& c = f.channels[ch];
         double step = c.time.quant ? 1 : 0.5;
         const auto& level = d[balance ? 0 : ch];
+        // Balance couples the outputs, but each coded row keeps its own
+        // reference. A fresh balance can reuse a still valid level, or vice versa.
+        auto valid = [&](bool noise, int i) {
+            return level.valid[noise][i] && (!balance || d[1].valid[noise][i]);
+        };
         auto power = [&](double exponent, double pan) {
             double v = std::exp2(exponent + int(balance));
             if (balance) v /= 1.0 + std::exp2(ch ? pan - 12 : 12 - pan);
@@ -179,13 +192,17 @@ void dequantize(FrameControl& f, const Deltas (&d)[2], bool balance) {
             return v;
         };
         for (int i = 0; i < c.time.count; ++i) {
+            c.unavailable[i] = !valid(false, i) || !valid(true, c.time.noise_row(i));
+            if (c.unavailable[i]) continue;
             const auto& edges = g.signal(c.time.fine[i]);
             for (int j = 0; j + 1 < int(edges.size()); ++j)
                 c.signal[i][j] = power(6 + level.signal[i][j] * step, d[1].signal[i][j] * step);
         }
-        for (int i = 0; i < c.time.noise_count(); ++i)
+        for (int i = 0; i < c.time.noise_count(); ++i) {
+            if (!valid(true, i)) continue;
             for (int j = 0; j + 1 < int(g.noise.size()); ++j)
                 c.noise[i][j] = power(6 - level.noise[i][j], d[1].noise[i][j]);
+        }
     }
 }
 }  // namespace
@@ -239,6 +256,7 @@ void Parser::envelopes(Bits& r, bool iframe, FrameControl& f) {
     for (int ch = 0; ch < 2; ++ch) {
         auto& c = f.channels[ch];
         auto& h = history_[ch];
+        if (iframe) h.signal_valid = h.noise_valid = false;
         c.previous = h.mode;
         c.prior_attack = h.count && h.pointer == h.count;
         for (int j = 0; j + 1 < int(grid_->noise.size()); ++j)

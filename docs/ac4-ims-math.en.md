@@ -146,7 +146,7 @@ Within a patch, $k-p$ is constant, so the phase ratio $\phi_k/\phi_p$ can be com
 
 ### 3.3 Envelope Power and Stereo Balance
 
-With 1.5 dB steps, reconstructed signal indices range from $-24$ to $70$ and balance indices from $-24$ to $48$. With 3 dB steps the ranges are $[-12,35]$ and $[-12,24]$. Noise indices range from $0$ to $29$ and noise balance indices from $0$ to $24$. The decoder doubles balance deltas before accumulation and rejects out-of-range indices.
+With 1.5 dB steps, reconstructed signal indices range from $-24$ to $70$ and balance indices from $-24$ to $48$. With 3 dB steps the ranges are $[-12,35]$ and $[-12,24]$. Noise indices range from $0$ to $29$ and noise balance indices from $0$ to $24$. The decoder doubles balance deltas before accumulation. All ranges include both endpoints.
 
 The [envelope decoder](../src/envelopes.cpp) retains differential history in the quantized domain. Independent coding gives a target signal power $S=64\cdot2^{q_s/a}$ and noise ratio $R=2^{6-q_n}$, where $a$ is 1 or 2 according to the signal quantization mode. Balance coding treats the first channel’s value as the mean of the two channels. With $p_b=2^{q_b/a-12}$, the channel powers are
 
@@ -202,6 +202,14 @@ $$
 $$
 
 The FIC flag controls whether the original subband is added before the harmonic onset boundary. TIC flags select pairs of slots in which the original signal is retained across all bands. Envelope tails crossing the frame boundary are merged in the next frame. The resulting $X_i[t,k]$ feeds stereo synthesis or IMS rendering. These subband power constraints leave PCM peaks unrestricted.
+
+### 3.5 Local Recovery from Out-of-Range Envelopes
+
+Each coded channel keeps separate differential references for signal and noise. An independent frame starts without prior references. An out-of-range index invalidates its row and all subsequent time-differential (DT) rows that depend on it. The decoder still reads every codeword. A valid frequency-differential (DF) row restores the corresponding reference, even within the same frame. Truncation, invalid codewords and invalid envelope borders still cause decoding to fail.
+
+Signal envelope $i$ uses the noise row $j(i)$ that covers it. Both rows must be valid for high-frequency reconstruction. Independently coded channels are evaluated separately. In balance mode both outputs depend on the level and balance rows for both signal and noise. Losing any of these rows disables extension for both channels over the affected interval. Reference validity stays separate for each coded channel across mode changes.
+
+Affected slots retain the core subbands. Low-band companding, predictor history and IMS spatial updates continue normally. Skipping $L$ slots with $K$ extension bands per slot advances the noise index by $LK\bmod512$ and the sine phase by $L\bmod4$. Only valid tail slots carry their extension into the next frame. [Seek checkpoints](../src/decoder.cpp) preserve the differential references, pending envelopes and tail state together.
 
 ---
 

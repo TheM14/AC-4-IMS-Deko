@@ -152,7 +152,7 @@ Gains adjust(const Extended& high, const FrameControl& f, const Control& c, int 
             est[k] = (f.interpolate ? est[k] : sum / (hi - lo)) / (end - start);
         }
     }
-    int row = time.count > 1 && env >= time.noise_mid;
+    int row = time.noise_row(env);
     for (int j = 0; j + 1 < int(g.noise.size()); ++j)
         for (int k = g.noise[j]; k < g.noise[j + 1]; ++k) ratio[k] = c.noise[row][j];
 
@@ -210,11 +210,21 @@ void extend(State& state, const Extended& base, Subbands& out, const FrameContro
     state.tail.finish(out, time.start());
     auto& tail = state.tail;
     tail.count = time.end() - 32;
+    tail.valid.reset();
     tail.begin = g.sbx;
     tail.end = g.sbz;
     for (int i = 0; i < time.count; ++i) {
+        if (c.unavailable[i]) {
+            // Keep the core in these slots, including any overlap above
+            // the crossover. Excitation clocks still span the full interval.
+            int slots = time.border[i + 1] - time.border[i];
+            state.sine = (state.sine + slots) & 3;
+            state.noise = (state.noise + slots * (g.sbz - g.sbx)) & 511;
+            continue;
+        }
         const Gains gain = adjust(high, f, c, i, onset);
         for (int t = time.border[i]; t < time.border[i + 1]; ++t) {
+            if (t >= 32) tail.valid.set(t - 32);
             Complex phase = tables::sine[state.sine];
             state.sine = (state.sine + 1) & 3;
             for (int k = g.sbx; k < g.sbz; ++k) {
@@ -238,8 +248,10 @@ void extend(State& state, const Extended& base, Subbands& out, const FrameContro
 }  // namespace
 
 void State::Tail::finish(Subbands& out, int rows) const {
-    for (int t = 0; t < std::min(count, rows); ++t)
+    for (int t = 0; t < std::min(count, rows); ++t) {
+        if (!valid[t]) continue;
         for (int k = begin; k < end; ++k) out[t][k] = values[t][k] + (add[t][k] ? out[t][k] : Complex{});
+    }
 }
 
 void Timeline::save(Snapshot& dst) const {

@@ -100,38 +100,41 @@ void verify_stereo_prediction() {
     predict(-71, {0x33, 0x38, 0x07, 0x00, 0x14, 0xf0, 0x50, 0x81, 0xfa, 0xa0, 0x2c, 0x00});
 }
 
+ac4ims::detail::aspx::FrameControl envelopes(ac4ims::detail::aspx::Parser& parser,
+                                            ac4ims::detail::Bytes data, bool iframe = false) {
+    ac4ims::detail::Bits bits(data);
+    ac4ims::detail::aspx::FrameControl frame;
+    parser.header(bits, iframe, frame);
+    parser.envelopes(bits, iframe, frame);
+    check(bits.left() <= 7);
+    return frame;
+}
+
 void verify_envelope_limits() {
     using namespace ac4ims::detail;
     using namespace ac4ims::detail::aspx;
     // Header and envelope bits only. One signal band and one noise band,
     // with both balances enabled. The initial four Huffman symbols are 1.
-    auto read = [](Parser& parser, Bytes data, bool iframe) {
-        Bits bits(data);
-        FrameControl frame;
-        parser.header(bits, iframe, frame);
-        parser.envelopes(bits, iframe, frame);
-        check(bits.left() <= 7);
-        return frame;
-    };
     using Packet = std::initializer_list<std::uint8_t>;
     auto test = [&](bool coarse, Packet initial, Packet low, Packet high) {
         Parser start;
-        read(start, initial, true);
+        envelopes(start, initial, true);
         if (!coarse) {
             // At signal index -24 the two extreme pan codes (0 and 24)
             // must exchange the channels, including the very weak side.
             Parser a = start, b = start;
-            auto first = read(a, Packet{0x03, 0xf0, 0x3f, 0xf1, 0xeb, 0xfd, 0xbf, 0x68}, false);
-            auto second = read(b, Packet{0x03, 0xf0, 0x3f, 0xf1, 0xef, 0xbf, 0xdf, 0xed, 0xfb, 0x40}, false);
+            auto first = envelopes(a, Packet{0x03, 0xf0, 0x3f, 0xf1, 0xeb, 0xfd, 0xbf, 0x68});
+            auto second = envelopes(b, Packet{0x03, 0xf0, 0x3f, 0xf1, 0xef, 0xbf, 0xdf, 0xed, 0xfb, 0x40});
             double weak = first.channels[0].signal[0][0], strong = first.channels[1].signal[0][0];
             check(weak == second.channels[1].signal[0][0] && strong == second.channels[0].signal[0][0]);
             check(std::abs(weak * 4096 - strong) < 1e-15 && std::abs(weak + strong - 0.03125) < 1e-15);
         }
         for (bool upper : {false, true}) {
             Parser at_limit = start;
-            auto f = read(at_limit, upper ? high : low, false);
+            auto f = envelopes(at_limit, upper ? high : low);
             const auto& l = f.channels[0];
             const auto& r = f.channels[1];
+            check(!l.unavailable[0] && !r.unavailable[0]);
             auto split = [](double left, double right, int power, int balance) {
                 check(std::abs(std::log2((left + right) / 2) - power) < 1e-12);
                 check(std::abs(std::log2(left / right) - balance) < 1e-12);
@@ -147,9 +150,11 @@ void verify_envelope_limits() {
                 const std::uint8_t coarse_dt[]{0x08, 0x0f, 0xc0, std::uint8_t(code)};
                 auto dt = coarse ? Bytes(coarse_dt) : Bytes(fine_dt);
                 Parser control = start;
-                read(control, dt, false);  // same delta is valid away from the boundary
+                auto good = envelopes(control, dt);
+                check(!good.channels[0].unavailable[0] && !good.channels[1].unavailable[0]);
                 Parser copy = at_limit;
-                rejects([&] { read(copy, dt, false); });
+                auto bad = envelopes(copy, dt);
+                check(bad.channels[0].unavailable[0] && bad.channels[1].unavailable[0]);
             }
         }
     };
@@ -161,6 +166,109 @@ void verify_envelope_limits() {
     test(true, {0xed, 0x40, 0x06, 0x03, 0x00, 0x3f, 0xfd, 0xff, 0xbb, 0xff, 0xfe},
          {0x08, 0x0f, 0xc0, 0xfd, 0xb7, 0xff, 0xf6},
          {0x08, 0x0f, 0xc0, 0xff, 0x7f, 0xff, 0xfe, 0xff, 0xff, 0xdf, 0xe8});
+}
+
+constexpr std::uint8_t initial_envelope[] = {
+    0x4f, 0x78, 0x00, 0x42, 0x13, 0x38, 0x0c, 0x00, 0x40, 0x00, 0x18, 0x00, 0x01, 0xfc};
+
+void verify_envelope_recovery() {
+    using namespace ac4ims::detail;
+    // Synthetic A-SPX controls with eight signal bands and two noise bands.
+    constexpr std::uint8_t signal_then_noise[] = {
+        0x05, 0x29, 0xc0, 0x4c, 0xe0, 0x30, 0x01, 0x00, 0x01, 0xff, 0xff, 0x90, 0x00, 0x00,
+        0x00, 0x06, 0x00, 0x00, 0xc0, 0x00, 0x18, 0x00, 0x03, 0x00, 0x00, 0x1f, 0x1f, 0xef,
+        0xe7, 0xf0};
+    constexpr std::uint8_t noise_return[] = {
+        0x05, 0x2f, 0xc0, 0x4c, 0xe0, 0x30, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x60,
+        0x00, 0x0c, 0x00, 0x01, 0x80, 0x00, 0x3f, 0xdd, 0x8f, 0xe7, 0xf0};
+    constexpr std::uint8_t middle_overflow[] = {
+        0x01, 0x08, 0x4c, 0xe0, 0x30, 0x01, 0x1f, 0xff, 0xfb, 0xff, 0xde, 0x00, 0x18, 0x00,
+        0x01, 0xfc};
+    constexpr std::uint8_t balance_overflow[] = {
+        0x01, 0x84, 0xe0, 0x30, 0x01, 0x00, 0x00, 0x01, 0xf7, 0xb8, 0x80};
+    constexpr std::uint8_t separate_dt[] = {
+        0x01, 0x0d, 0x4c, 0xe0, 0x30, 0x00, 0x00, 0x01, 0xfc};
+    constexpr std::uint8_t balanced_dt[] = {
+        0x01, 0xd4, 0xe0, 0x30, 0x00, 0x00, 0x01, 0x00};
+    constexpr std::uint8_t fresh_balance[] = {
+        0x01, 0xc4, 0xe0, 0x30, 0x00, 0x00, 0x01, 0x00};
+    auto expect = [](const aspx::FrameControl& frame, unsigned left, unsigned right) {
+        for (int ch = 0; ch < 2; ++ch) {
+            const auto& c = frame.channels[ch];
+            for (int i = 0; i < c.time.count; ++i)
+                check(c.unavailable[i] == bool((ch ? right : left) & (1u << i)));
+        }
+    };
+    aspx::Parser parser;
+    expect(envelopes(parser, initial_envelope, true), 0, 0);
+    // Left signal 0 overflows, then recovers via DF. Noise row 1
+    // overflows and covers signals 2 and 3. Its next DT cannot repair it.
+    expect(envelopes(parser, signal_then_noise), 0b1101, 0);
+    expect(envelopes(parser, noise_return), 0b0011, 0);
+    // A DF row goes 22 -> 71 -> 22. Returning to range within that
+    // same row cannot make it a trustworthy reference for the next DT.
+    expect(envelopes(parser, middle_overflow), 1, 0);
+    expect(envelopes(parser, separate_dt), 1, 0);
+
+    // Only the balance reference was lost. The level is still usable
+    // when the channels separate, and when a fresh balance arrives.
+    expect(envelopes(parser, balance_overflow), 1, 1);
+    expect(envelopes(parser, separate_dt), 0, 1);
+    expect(envelopes(parser, balanced_dt), 1, 1);
+    expect(envelopes(parser, fresh_balance), 0, 0);
+    expect(envelopes(parser, balance_overflow), 1, 1);
+    expect(envelopes(parser, initial_envelope, true), 0, 0);
+    expect(envelopes(parser, separate_dt), 0, 0);
+
+    // Truncation after the first bad row is still a hard failure.
+    rejects([&] { envelopes(parser, Bytes(signal_then_noise).first(20)); });
+    const std::uint8_t eight_envelopes[]{0x06};  // illegal FIXFIX count
+    rejects([&] { envelopes(parser, eight_envelopes); });
+}
+
+void verify_extension_tail() {
+    using namespace ac4ims::detail;
+    // FIXVAR at slots 0, 30, 38 followed by VARFIX starting at 6.
+    // Corrupt either right-channel row and compare with the healthy run.
+    static constexpr std::uint8_t valid_tail[] = {
+        0x0b, 0x53, 0x5a, 0x98, 0x04, 0xce, 0x03, 0x00, 0x10, 0x00, 0x02, 0x00, 0x00, 0xc0,
+        0x00, 0x18, 0x00, 0x00, 0x7f, 0x3f, 0x80};
+    constexpr std::uint8_t bad_start[] = {
+        0x0b, 0x53, 0x5a, 0x98, 0x04, 0xce, 0x03, 0x00, 0x10, 0x00, 0x02, 0x00, 0x00, 0xc0,
+        0x00, 0x7f, 0x79, 0xf6, 0x00, 0x00, 0x1f, 0xcf, 0xe0};
+    constexpr std::uint8_t bad_tail[] = {
+        0x0b, 0x53, 0x5a, 0x98, 0x24, 0xce, 0x03, 0x00, 0x10, 0x00, 0x02, 0x00, 0x00, 0xc0,
+        0x00, 0x00, 0x7f, 0xfe, 0x80, 0xfe, 0x7f, 0x00};
+    static constexpr std::uint8_t after_tail[] = {
+        0x0c, 0x16, 0x08, 0x4c, 0xe0, 0x30, 0x01, 0x00, 0x00, 0x60, 0x00, 0x07, 0xf0};
+    auto run = [](Bytes last) {
+        aspx::Parser parser;
+        aspx::Timeline timeline;
+        std::vector<Stereo> frames(5);
+        for (auto& frame : frames)
+            for (auto& channel : frame)
+                for (auto& slot : channel) slot.fill({0.01, -0.02});
+        // Prime the tail buffer with a valid extension before reusing it.
+        timeline.process(frames[0], envelopes(parser, initial_envelope, true));
+        timeline.process(frames[1], envelopes(parser, valid_tail));
+        timeline.process(frames[2], envelopes(parser, after_tail));
+        timeline.process(frames[3], envelopes(parser, last));
+        timeline.process(frames[4], envelopes(parser, after_tail));
+        Stereo flush{};
+        timeline.process(flush, {});
+        frames.push_back(flush);
+        return frames;
+    };
+    auto verify = [&](Bytes damaged, int first, int end) {
+        auto expected = run(valid_tail);
+        for (int t = first; t < end; ++t) {
+            auto& slot = expected[4 + t / 32][1][t % 32];
+            for (int k = 28; k < 44; ++k) slot[k] = {0.01, -0.02};
+        }
+        check(run(damaged) == expected);
+    };
+    verify(bad_start, 0, 30);  // both clocks must advance before the valid tail
+    verify(bad_tail, 30, 38);  // no stale extension in the next six slots
 }
 
 void verify_synchronous_companding() {
@@ -293,6 +401,8 @@ int main() try {
     verify_noise_fill();
     verify_stereo_prediction();
     verify_envelope_limits();
+    verify_envelope_recovery();
+    verify_extension_tail();
     verify_synchronous_companding();
     verify_metadata();
     verify_dialnorm();

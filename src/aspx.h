@@ -32,6 +32,7 @@ struct Timing {
     int start() const { return border[0]; }
     int end() const { return border[count]; }
     int noise_count() const { return count > 1 ? 2 : 1; }
+    int noise_row(int env) const { return count > 1 && env >= noise_mid; }
 };
 
 using Modes = std::array<int, 5>;
@@ -41,6 +42,7 @@ struct Control {
     bool prior_attack = false;
     Modes mode{}, previous{};
     Flags harmonic, fic, tic;
+    bool unavailable[5]{};  // indexed by signal envelope, after pairing with noise
     double signal[5][22]{}, noise[2][5]{};
 };
 struct FrameControl {
@@ -55,6 +57,7 @@ struct History {
     int stop = 32, count = 0, pointer = 0;
     Modes mode{};
     bool fine = true;
+    bool signal_valid = false, noise_valid = false;
     Row signal{}, noise{};
 };
 
@@ -77,6 +80,7 @@ struct State {
     std::array<Slot, 4> low{};
     struct Tail {
         int count = 0, begin = 0, end = 0;
+        std::bitset<6> valid{};
         std::array<Slot, 6> values{};
         std::array<std::bitset<64>, 6> add{};
         void finish(Subbands& out, int rows) const;
