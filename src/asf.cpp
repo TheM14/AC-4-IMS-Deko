@@ -83,12 +83,14 @@ struct Noise {
     }
     double next() {
         double v = tables::snf[current] + tables::snf[state];
+        // Pseudocode 57 adds one to state on every draw and to current on wrap.
         if (++a == 255) {
+            ++current;
             a = 0;
             b = (b + 1) & 255;
         }
         current = (current + a) & 255;
-        state = (state + b + a) & 255;
+        state = (state + b + a + 1) & 255;
         return v;
     }
 };

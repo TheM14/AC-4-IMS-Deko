@@ -1,7 +1,8 @@
 // Nonzero synthetic joint-stereo frames. Expected
 // values are taken before file trimming or float32 conversion in the reference decoder.
 #include <ac4ims/decoder.h>
-#include "../src/bits.h"
+#include "../src/asf_tables.h"
+#include "../src/dsp.h"
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
@@ -28,6 +29,36 @@ template <typename Test> void rejects(Test test) {
     }
     throw std::runtime_error("invalid input was accepted");
 }
+void verify_noise_fill() {
+    using namespace ac4ims::detail;
+    // SIMPLE, 32 bands per channel. The last band holds one unit at scale
+    // 151. Every preceding band requests noise with a zero level delta.
+    constexpr std::uint8_t audio[] = {
+        0x38, 0x00, 0xf0, 0x81, 0xff, 0x97, 0xb3, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33,
+        0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x33, 0x30, 0x78, 0x40, 0xff, 0xcb, 0xd9, 0x99,
+        0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x99, 0x98};
+    const double power = std::exp2((151 - 100) / 2.0) / 24;
+    const double amplitude = std::exp2(0.5 * 1.44269504 * std::log(power));
+    for (int seq = 0; seq <= 256; ++seq) {
+        Bits bits(audio);
+        bits.skip(2);
+        Spectrum pair[2];
+        decode_stereo(bits, seq, pair);
+        // Address each draw directly from the seed formula, including the
+        // two 255-draw boundaries and the transition between channels.
+        int index = 255 * (seq % 256);
+        for (const auto& ch : pair) {
+            for (int k = 0; k < 284; ++k, ++index) {
+                int a = index % 255, b = index / 255;
+                int x = a * (a + 1) / 2 + 32386 * b;
+                int y = (a + 1) * (a + 2 + 2 * b) / 2 + 255 * b * (255 + b) / 2;
+                double expected = amplitude * (tables::snf[x % 256] + tables::snf[y % 256]);
+                check(std::abs(ch.values[k] - expected) < 1e-10);
+            }
+        }
+    }
+}
+
 void verify_metadata() {
     using namespace ac4ims::detail;
     // Each synthetic metadata block contains the same unaligned EMDF
@@ -122,6 +153,7 @@ void verify(std::span<const std::uint8_t> bytes, int mode, std::size_t fill, dou
 }  // namespace
 
 int main() try {
+    verify_noise_fill();
     verify_metadata();
     verify_dialnorm();
     verify(simple, 0, 6, 0.011536541321994056, 0.06175446122569751, -0.009500812032801795);
