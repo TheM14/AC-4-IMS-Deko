@@ -2,6 +2,13 @@
 
 [简体中文](CHANGELOG.md)
 
+## v0.1.2
+
+**Binaural decoding now continues when frames omit IMS spatial parameter updates.** The renderer preserves the original stereo pair until the first update. During later gaps, it finishes the current interpolation and holds the resulting mix until the next update.
+
+- Corrected the random sequence and gain calculation for ASF spectral noise filling. Accumulated deltas could drive the noise level too high or too low.
+- The A-SPX decoder now rejects out-of-range level and balance indices for both signal and noise before dequantization.
+
 ## v0.1.1
 
 **Stereo and binaural output now support Dolby Dialnorm.** It is off by default. When enabled, the decoder adjusts gain using the dialogue reference level in the presentation substream.
