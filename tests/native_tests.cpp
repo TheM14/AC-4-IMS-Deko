@@ -79,6 +79,26 @@ void verify_noise_fill() {
     }
 }
 
+void verify_stereo_prediction() {
+    using namespace ac4ims::detail;
+    // Only the mid spectrum has a nonzero line (44, scale 170).
+    // The gain of either channel can cross +8 without changing sign.
+    auto predict = [](int alpha, std::initializer_list<std::uint8_t> audio) {
+        Bits bits(audio);
+        bits.skip(2);
+        Spectrum pair[2];
+        decode_stereo(bits, 1, pair);
+        const double mid = std::exp2((170 - 100) / 4.0);
+        double l = pair[0].values[44] / mid, r = pair[1].values[44] / mid;
+        check(std::abs(l + r - 2) < 1e-12);
+        check(std::abs(l - r - alpha / 5.0) < 1e-12);
+    };
+    predict(70, {0x33, 0x38, 0x03, 0x60, 0x0d, 0xf8, 0x28, 0x40, 0xfd, 0x50, 0x16, 0x00});
+    predict(71, {0x33, 0x38, 0x03, 0x60, 0x0e, 0x78, 0x28, 0x40, 0xfd, 0x50, 0x16, 0x00});
+    predict(-70, {0x33, 0x38, 0x07, 0x00, 0x39, 0xe0, 0xa1, 0x03, 0xf5, 0x40, 0x58, 0x00});
+    predict(-71, {0x33, 0x38, 0x07, 0x00, 0x14, 0xf0, 0x50, 0x81, 0xfa, 0xa0, 0x2c, 0x00});
+}
+
 void verify_envelope_limits() {
     using namespace ac4ims::detail;
     using namespace ac4ims::detail::aspx;
@@ -237,6 +257,7 @@ void verify(std::span<const std::uint8_t> bytes, int mode, std::size_t fill, dou
 
 int main() try {
     verify_noise_fill();
+    verify_stereo_prediction();
     verify_envelope_limits();
     verify_metadata();
     verify_dialnorm();
