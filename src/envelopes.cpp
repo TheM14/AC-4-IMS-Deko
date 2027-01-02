@@ -132,6 +132,11 @@ struct Deltas {
 // zero first index. Temporal prediction must see the unmodified coded row.
 void decode_rows(Bits& r, bool noise, bool pan, const Grid& g, const Timing& t, Deltas& d, History& h) {
     int base = (noise ? 12 : t.quant * 6) + 3 * int(pan);
+    // Limits apply to reconstructed indices, after doubling balance deltas.
+    // Only the signal can use half steps (1.5 dB).
+    const int scale = noise || t.quant ? 1 : 2;
+    const int minimum = noise ? 0 : -12 * scale;
+    const int maximum = (pan ? 24 : noise ? 29 : 35) * scale;
     auto& prior = noise ? h.noise : h.signal;
     for (int i = 0; i < (noise ? t.noise_count() : t.count); ++i) {
         auto& row = noise ? d.noise[i] : d.signal[i];
@@ -150,7 +155,7 @@ void decode_rows(Bits& r, bool noise, bool pan, const Grid& g, const Timing& t, 
             }
             int delta = r.symbol(tables::extension[base + (time ? 2 : int(j != 0))]);
             acc += delta * (pan ? 2 : 1);
-            require(std::abs(acc) < 65536, "A-SPX index overflow");
+            require(acc >= minimum && acc <= maximum, "A-SPX envelope index out of range");
             row[j] = acc;
         }
         prior = row;

@@ -146,6 +146,8 @@ Within a patch, $k-p$ is constant, so the phase ratio $\phi_k/\phi_p$ can be com
 
 ### 3.3 Envelope Power and Stereo Balance
 
+With 1.5 dB steps, reconstructed signal indices range from $-24$ to $70$ and balance indices from $-24$ to $48$. With 3 dB steps the ranges are $[-12,35]$ and $[-12,24]$. Noise indices range from $0$ to $29$ and noise balance indices from $0$ to $24$. The decoder doubles balance deltas before accumulation and rejects out-of-range indices.
+
 The [envelope decoder](../src/envelopes.cpp) retains differential history in the quantized domain. Independent coding gives a target signal power $S=64\cdot2^{q_s/a}$ and noise ratio $R=2^{6-q_n}$, where $a$ is 1 or 2 according to the signal quantization mode. Balance coding treats the first channel’s value as the mean of the two channels. With $p_b=2^{q_b/a-12}$, the channel powers are
 
 $$

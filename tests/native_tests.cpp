@@ -2,7 +2,7 @@
 // values are taken before file trimming or float32 conversion in the reference decoder.
 #include <ac4ims/decoder.h>
 #include "../src/asf_tables.h"
-#include "../src/dsp.h"
+#include "../src/aspx.h"
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
@@ -57,6 +57,59 @@ void verify_noise_fill() {
             }
         }
     }
+}
+
+void verify_envelope_limits() {
+    using namespace ac4ims::detail;
+    using namespace ac4ims::detail::aspx;
+    // Header and envelope bits only. One signal band and one noise band,
+    // with both balances enabled. The initial four Huffman symbols are 1.
+    auto read = [](Parser& parser, Bytes data, bool iframe) {
+        Bits bits(data);
+        FrameControl frame;
+        parser.header(bits, iframe, frame);
+        parser.envelopes(bits, iframe, frame);
+        check(bits.left() <= 7);
+        return frame;
+    };
+    using Packet = std::initializer_list<std::uint8_t>;
+    auto test = [&](bool coarse, Packet initial, Packet low, Packet high) {
+        Parser start;
+        read(start, initial, true);
+        for (bool upper : {false, true}) {
+            Parser at_limit = start;
+            auto f = read(at_limit, upper ? high : low, false);
+            const auto& l = f.channels[0];
+            const auto& r = f.channels[1];
+            auto split = [](double left, double right, int power, int balance) {
+                check(std::abs(std::log2((left + right) / 2) - power) < 1e-12);
+                check(std::abs(std::log2(left / right) - balance) < 1e-12);
+            };
+            split(l.signal[0][0], r.signal[0][0], upper ? 41 : -6, upper ? 12 : -24);
+            split(l.noise[0][0], r.noise[0][0], upper ? -23 : 6, upper ? 12 : -12);
+
+            // Move just one of signal, balance, noise or noise balance
+            // one coded step beyond the limit. All other DT symbols are 0.
+            constexpr int steps[2][4] = {{0x80, 0x40, 0x30, 0x18}, {0xc0, 0x60, 0x20, 0x10}};
+            for (int code : steps[upper]) {
+                const std::uint8_t fine_dt[]{0x03, 0xf0, std::uint8_t(code >> 2)};
+                const std::uint8_t coarse_dt[]{0x08, 0x0f, 0xc0, std::uint8_t(code)};
+                auto dt = coarse ? Bytes(coarse_dt) : Bytes(fine_dt);
+                Parser control = start;
+                read(control, dt, false);  // same delta is valid away from the boundary
+                Parser copy = at_limit;
+                rejects([&] { read(copy, dt, false); });
+            }
+        }
+    };
+    // FIXFIX, 1.5 dB. DT reaches signal -24/70 and balance -24/48.
+    test(false, {0x6d, 0x40, 0x04, 0xc0, 0x03, 0xf7, 0xff, 0x57, 0x7f, 0xff, 0xc0},
+         {0x03, 0xf0, 0x3f, 0xf1, 0xef, 0xaf, 0xb6},
+         {0x03, 0xf0, 0x3f, 0xff, 0xf7, 0xdf, 0xef, 0xff, 0xef, 0xf4});
+    // FIXVAR, 3 dB. DT reaches signal -12/35 and balance -12/24.
+    test(true, {0xed, 0x40, 0x06, 0x03, 0x00, 0x3f, 0xfd, 0xff, 0xbb, 0xff, 0xfe},
+         {0x08, 0x0f, 0xc0, 0xfd, 0xb7, 0xff, 0xf6},
+         {0x08, 0x0f, 0xc0, 0xff, 0x7f, 0xff, 0xfe, 0xff, 0xff, 0xdf, 0xe8});
 }
 
 void verify_metadata() {
@@ -154,6 +207,7 @@ void verify(std::span<const std::uint8_t> bytes, int mode, std::size_t fill, dou
 
 int main() try {
     verify_noise_fill();
+    verify_envelope_limits();
     verify_metadata();
     verify_dialnorm();
     verify(simple, 0, 6, 0.011536541321994056, 0.06175446122569751, -0.009500812032801795);
