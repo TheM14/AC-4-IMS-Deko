@@ -80,6 +80,50 @@ void verify_noise_fill() {
     }
 }
 
+void verify_short_window_noise_floor() {
+    using namespace ac4ims::detail;
+    // Sixteen 128-line windows. Window 0 sets the reference (scale 190),
+    // windows 1..7 are silent and 8..15 mix the fill with a separate pilot
+    // (scale 126, prediction index 60). Only the fill codes vary.
+    constexpr std::array<std::uint8_t, 35> reference = {
+        0x20, 0x57, 0xef, 0xf8, 0x0e, 0x00, 0x00, 0xe2, 0x01, 0x84, 0x08, 0x19,
+        0xbe, 0x81, 0x02, 0x04, 0x09, 0x99, 0x99, 0xb3, 0x33, 0x30, 0x40, 0x82,
+        0x01, 0x80, 0x10, 0x4a, 0x1c, 0x00, 0x61, 0xe7, 0x41, 0x47, 0xe0};
+    static constexpr std::uint8_t silent[] = {
+        0x20, 0x57, 0xef, 0xe0, 0x40, 0x81, 0x00, 0x01, 0x02, 0x04, 0x00, 0x00};
+    auto packet = [](Bytes data, int seq) {
+        auto header = unwrap(simple).first(16);
+        std::vector<std::uint8_t> raw(header.begin(), header.end());
+        raw[1] |= std::uint8_t(seq << 4);
+        raw[11] = std::uint8_t(data.size() + 4);
+        raw[15] = std::uint8_t(2 * data.size());
+        raw.insert(raw.end(), data.begin(), data.end());
+        raw.insert(raw.end(), {0x00, 0x20});
+        return raw;
+    };
+    auto measure = [&](std::initializer_list<std::uint8_t> codes, int first, int second) {
+        auto audio = reference;
+        check(codes.size() <= audio.size() - 19);
+        std::copy(codes.begin(), codes.end(), audio.begin() + 19);
+        ac4ims::Decoder decoder({48, {}});
+        decoder.decode_view(packet(audio, 5));
+        auto pcm = decoder.decode_view(packet(silent, 6)).stereo;
+        // Right-channel samples 672 and 771 in the second aligned window
+        // straddle different 16-bit rounding thresholds.
+        auto sample = [&](int i) { return pcm[decoder.delay_samples() + i][1] * 32768; };
+        check(std::round(sample(672)) == first && std::round(sample(771)) == second);
+        return std::pair{sample(672), sample(771)};
+    };
+    auto at_limit = measure({}, -1, -1);   // -64
+    measure({0xbb}, -1, 0);               // -63
+    measure({0x99, 0x99, 0x98}, -2, -1);  // no fill
+    // Longer Huffman codes shift the remaining pilot bits.
+    check(measure({0xf6, 0x66, 0x60, 0x81, 0x04, 0x03, 0x00, 0x20, 0x94, 0x38, 0x00, 0xc3, 0xce, 0x82,
+                   0x8f, 0xc0}, -1, -1) == at_limit);  // -65
+    check(measure({0x81, 0x66, 0x66, 0x08, 0x10, 0x40, 0x30, 0x02, 0x09, 0x43, 0x80, 0x0c, 0x3c, 0xe8,
+                   0x28, 0xfc}, -1, -1) == at_limit);  // -80
+}
+
 void verify_stereo_prediction() {
     using namespace ac4ims::detail;
     // Only the mid spectrum has a nonzero line (44, scale 170).
@@ -399,6 +443,7 @@ void verify(std::span<const std::uint8_t> bytes, int mode, std::size_t fill, dou
 
 int main() try {
     verify_noise_fill();
+    verify_short_window_noise_floor();
     verify_stereo_prediction();
     verify_envelope_limits();
     verify_envelope_recovery();
