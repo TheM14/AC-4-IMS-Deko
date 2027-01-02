@@ -214,6 +214,80 @@ void missing_updates(const fs::path& path, Bytes frame, const FileOptions& opts)
     }
 }
 
+void seek_after_envelope_loss(const fs::path& path, const Bytes& first, const FileOptions& opts) {
+    // The left signal index in the last FIXVAR envelope reaches 71.
+    // Its tail crosses the packet boundary. The following VARFIX and
+    // FIXFIX packets depend on it until a fresh configuration arrives.
+    constexpr std::uint8_t refresh[] = {
+        0x53, 0xde, 0x06, 0x60, 0x0a, 0x10, 0x3f, 0x58, 0x05, 0x08, 0x1f, 0xac, 0x01, 0x08,
+        0x4c, 0xe0, 0x30, 0x01, 0x00, 0x00, 0x60, 0x00, 0x07, 0xf0};
+    constexpr std::uint8_t healthy[] = {
+        0x43, 0x30, 0x05, 0x08, 0x1f, 0xac, 0x02, 0x84, 0x0f, 0xd6, 0x2d, 0x4d, 0x6a, 0x68,
+        0x13, 0x38, 0x0c, 0x00, 0x40, 0x00, 0x00, 0x18, 0x00, 0x03, 0x00, 0x00, 0x0f, 0xe7,
+        0xf0};
+    constexpr std::uint8_t damaged[] = {
+        0x43, 0x30, 0x05, 0x08, 0x1f, 0xac, 0x02, 0x84, 0x0f, 0xd6, 0x2d, 0x4d, 0x6a, 0x68,
+        0x13, 0x38, 0x0c, 0x00, 0x40, 0x00, 0x00, 0x7f, 0xfe, 0xa6, 0x00, 0x00, 0xc0, 0x00,
+        0x03, 0xf9, 0xfc};
+    constexpr std::uint8_t after_tail[] = {
+        0x43, 0x30, 0x05, 0x08, 0x1f, 0xac, 0x02, 0x84, 0x0f, 0xd6, 0x30, 0x58, 0x31, 0x33,
+        0x80, 0xc0, 0x00, 0x0c, 0x00, 0x00, 0xfe, 0x00};
+    constexpr std::uint8_t dependent[] = {
+        0x43, 0x30, 0x05, 0x08, 0x1f, 0xac, 0x02, 0x84, 0x0f, 0xd6, 0x04, 0x31, 0x33, 0x80,
+        0xc0, 0x00, 0x0c, 0x00, 0x00, 0xfe, 0x00};
+    auto make = [&](std::span<const std::uint8_t> tail) {
+        Bytes packets;
+        for (int i = 0; i < 76; ++i) {
+            bool start = i == 0 || i == 69;
+            std::span<const std::uint8_t> audio = dependent;
+            if (start) audio = refresh;
+            if (i == 62) audio = tail;
+            if (i == 63) audio = after_tail;
+            // Reuse the fixture's AC40 header. The first spatial update
+            // arrives during the loss, immediately before checkpoint 64.
+            Bytes packet(first.begin(), first.begin() + 20);
+            packet[4] = std::uint8_t(0x80 | (i >> 4));
+            packet[5] = std::uint8_t((i << 4) | 7);
+            if (!start) packet[12] &= ~0x08;
+            packet[19] = std::uint8_t(audio.size() * 2);
+            packet.insert(packet.end(), audio.begin(), audio.end());
+            if (i == 63)
+                packet.insert(packet.end(), first.begin() + 28, first.end());
+            else
+                packet.insert(packet.end(), {0x00, 0x20});
+            packet[3] = std::uint8_t(packet.size() - 4);
+            packet[15] = std::uint8_t(packet.size() - 18);
+            packets.insert(packets.end(), packet.begin(), packet.end());
+        }
+        return packets;
+    };
+    write(path, make(healthy));
+    const auto reference = decode_input(path);
+    const auto packets = make(damaged);
+    write(path, packets);
+    const auto dry = decode_input(path), wet = decode_input(path, opts);
+    check(dry.size() == 76 * frame_size && reference.size() == dry.size() && wet.size() == dry.size(),
+          "A-SPX recovery changed output length");
+    double change = 0, spatial = 0;
+    for (std::size_t i = 0; i < dry.size(); ++i) {
+        check(dry[i][1] == reference[i][1], "A-SPX loss affected the healthy channel");
+        if (i >= 65 * frame_size && i < 68 * frame_size) {
+            change = std::max(change, std::abs(dry[i][0] - reference[i][0]));
+            spatial = std::max(spatial, std::abs(wet[i][1] - dry[i][1]));
+        }
+    }
+    check(change > 1e-6 && spatial > 1e-6, "lost A-SPX dependency or IMS update");
+    identical(Pcm(dry).subspan(71 * frame_size), Pcm(reference).subspan(71 * frame_size));
+    playback(path, opts, Output::paired, dry, wet);
+
+    // Start an MP4 edit during the loss. Pre-roll must reconstruct the
+    // pending tail and the new spatial matrix even when no PCM is returned.
+    const auto edit = path.parent_path() / "recovery.m4a";
+    constexpr unsigned start = 63 * frame_size + 751, length = 9 * frame_size + 127;
+    write(edit, movie(packets, false, start, length));
+    playback(edit, opts, Output::paired, Pcm(dry).subspan(start, length), Pcm(wet).subspan(start, length), start);
+}
+
 void failed_update(const fs::path& path, const Bytes& frame, const FileOptions& opts, Pcm dry, Pcm wet) {
     // Keep the audio intact but clear the tools field of the second
     // SIMPLE packet. IMS parsing fails after the paired core advances.
@@ -279,6 +353,7 @@ void test(const fs::path& dir) {
     Bytes first(packets.begin(), packets.begin() + 4 + packets[2] * 256 + packets[3]);
     sync_frames(dir / "sync.ac4", first);
     missing_updates(dir / "hold.ac4", first, opts);
+    seek_after_envelope_loss(dir / "recovery.ac4", first, opts);
     failed_update(dir / "update.ac4", first, opts, dry, wet);
     short_read(dir / "retry.ac4", dry);
     callback_options(raw, opts);
